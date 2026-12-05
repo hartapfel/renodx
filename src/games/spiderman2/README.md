@@ -2,13 +2,13 @@
 
 Enable HDR in the game and select **Vanilla+** in RenoDX. Vanilla+ uses the repository ACES output transform with the game's scene grading and color-correction LUTs. **Vanilla** uses the original game compositor and its display calibration.
 
-Game Brightness controls scene white. UI Brightness controls the HUD and menu white independently. The default SDR display emulation is Gamma 2.35. The game encodes SDR using a piecewise sRGB transfer. Gamma 2.2 and sRGB are also available.
+Game Brightness controls scene white. UI Brightness controls the HUD and menu white independently. SDR EOTF Emulation defaults to Gamma 2.2. The other scene options are sRGB and Gamma 2.4.
 
-The HDR HUD uses a fixed Gamma 2.35 display response. UI Brightness sets the luminance of opaque white. At the default 203 nits, opaque 50% gray measures about 39.8 nits.
+The HDR HUD uses a fixed Gamma 2.2 display response for all three scene settings. UI Brightness sets the luminance of opaque white. At the default 203 nits, opaque 50% gray measures about 44.2 nits.
 
 Peak Brightness defaults to the peak reported by the active HDR display, with a 1,000-nit fallback. Each numbered preset can store a manual peak from 48 to 10,000 nits. Reset returns to the detected default.
 
-ACES Mid Gray defaults to 0.10415. With neutral grading, a 1,000-nit peak and 203-nit game white, an 18% neutral input measures about 17.9 nits at Gamma 2.35.
+ACES Mid Gray defaults to 0.10415. With neutral grading, a 1,000-nit peak and 203-nit game white, an 18% neutral input measures about 20.9 nits at Gamma 2.2.
 
 ## Effects
 

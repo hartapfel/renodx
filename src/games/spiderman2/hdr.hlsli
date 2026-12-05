@@ -3,7 +3,7 @@
 
 #include "./shared.h"
 
-static const float SDR_DISPLAY_GAMMA = 2.35f;
+static const float HUD_GAMMA = 2.2f;
 
 // Two 32-cubes share a root UAV. The HDR LUT builder updates them alongside
 // the game LUT. The first cube contains the authored scene grade in log space,
@@ -51,21 +51,17 @@ float3 SceneNits(float3 scene) {
       shader_injection.contrast, shader_injection.flare, shader_injection.saturation,
       shader_injection.blowout, 0.f, 0.f, 0.f, 1.f - shader_injection.highlight_saturation);
   graded_scene = renodx::color::grade::config::ApplyUserColorGrading(graded_scene, grade);
-  // ApplyACES uses fixed gamma presets. Precompensate both ODT endpoints
-  // for this game's selected EOTF before applying the standard ACES transform.
-  float gamma = shader_injection.gamma_correction == 1.f ? 2.2f : SDR_DISPLAY_GAMMA;
-  float2 limits = float2(0.0001f, shader_injection.peak_white_nits) / shader_injection.diffuse_white_nits;
-  if (shader_injection.gamma_correction != 0.f) {
-    limits = renodx::color::correct::Gamma(limits, true, gamma);
-  }
-  float mid_gray_scale = shader_injection.aces_mid_gray / 0.10f;
-  limits = (limits / mid_gray_scale) * 48.f;
-  float3 display = renodx::tonemap::aces::RGCAndRRTAndODT(graded_scene, limits.x, limits.y) / 48.f * mid_gray_scale;
+  renodx::tonemap::Config aces = renodx::tonemap::config::Create(
+      renodx::tonemap::config::type::ACES, shader_injection.peak_white_nits,
+      shader_injection.diffuse_white_nits, shader_injection.gamma_correction);
+  aces.mid_gray_value = shader_injection.aces_mid_gray;
+  float3 display = renodx::tonemap::config::ApplyACES(graded_scene, aces);
 
   float3 code = renodx::color::srgb::Encode(max(0.f, display));
   code = ApplyDisplayLook(code, SampleLook(saturate(code), DISPLAY_LOOK));
   display = renodx::color::srgb::Decode(code);
   if (shader_injection.gamma_correction != 0.f) {
+    float gamma = shader_injection.gamma_correction == 1.f ? 2.2f : 2.4f;
     display = renodx::color::correct::GammaSafe(display, false, gamma);
   }
   return display * shader_injection.diffuse_white_nits;
@@ -98,13 +94,13 @@ void WriteHDROutputs(float3 scene, float4 overlay, float mask, float4 fade,
   float ui_white = shader_injection.graphics_white_nits;
   // The UNORM HUD stores premultiplied SDR code values. Composite in code
   // space as the SDR game does, then apply the target display EOTF.
-  float3 encoded = renodx::color::gamma::EncodeSafe(scene_nits / ui_white, SDR_DISPLAY_GAMMA);
+  float3 encoded = renodx::color::gamma::EncodeSafe(scene_nits / ui_white, HUD_GAMMA);
   float3 composite = mask * (encoded * (1.f - overlay.a) + overlay.rgb);
   composite = lerp(composite, fade.rgb, fade.a);
-  output[pixel] = float4(EncodeHDR10(renodx::color::gamma::DecodeSafe(composite, SDR_DISPLAY_GAMMA) * ui_white), 1.f);
+  output[pixel] = float4(EncodeHDR10(renodx::color::gamma::DecodeSafe(composite, HUD_GAMMA) * ui_white), 1.f);
   if (write_hudless) {
     float3 faded = lerp(encoded, fade.rgb, fade.a);
-    hudless[pixel] = float4(EncodeHDR10(renodx::color::gamma::DecodeSafe(faded, SDR_DISPLAY_GAMMA) * ui_white), 1.f);
+    hudless[pixel] = float4(EncodeHDR10(renodx::color::gamma::DecodeSafe(faded, HUD_GAMMA) * ui_white), 1.f);
   }
 }
 #endif
