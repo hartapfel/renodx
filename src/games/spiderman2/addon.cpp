@@ -413,13 +413,13 @@ BOOL APIENTRY DllMain(HMODULE h_module, DWORD fdw_reason, LPVOID lpv_reserved) {
 
       if (!initialized) {
         for (auto& [hash, shader] : custom_shaders) {
-          if (hash == 0x5D10D1A2u) {
+          if (hash == 0x5D10D1A2u || hash == 0x50C68868u) {
             shader.on_replace = [](reshade::api::command_list* cmd) {
               const auto* look = cmd->get_device()->get_private_data<LookData>();
               return IsVanillaPlus() && look->hdr_output.load() && look->ready.load();
             };
             // This DXBC flip shader uses the game's existing graphics layout.
-            shader.on_inject = [](reshade::api::command_list*) { return false; };
+            if (hash == 0x5D10D1A2u) shader.on_inject = [](reshade::api::command_list*) { return false; };
             continue;
           }
           if (hash == 0x49B12008u) {
@@ -467,7 +467,8 @@ BOOL APIENTRY DllMain(HMODULE h_module, DWORD fdw_reason, LPVOID lpv_reserved) {
             };
           } else {
             shader.on_replace = [](reshade::api::command_list* cmd) {
-              return IsVanillaPlus() && cmd->get_device()->get_private_data<LookData>()->ready.load();
+              const auto* look = cmd->get_device()->get_private_data<LookData>();
+              return IsVanillaPlus() && look->hdr_output.load() && look->ready.load();
             };
           }
         }
@@ -475,6 +476,17 @@ BOOL APIENTRY DllMain(HMODULE h_module, DWORD fdw_reason, LPVOID lpv_reserved) {
         // game's DXR signatures invalidates its ray-tracing state objects.
         renodx::mods::shader::on_create_pipeline_layout = [](reshade::api::device*, std::span<reshade::api::pipeline_layout_param> params) {
           using namespace reshade::api;
+          if (params.size() == 3) {
+            if (params[0].type != pipeline_layout_param_type::descriptor_table
+                || params[0].descriptor_table.count != 1 || params[1].type != pipeline_layout_param_type::push_descriptors
+                || params[2].type != pipeline_layout_param_type::push_descriptors_with_static_samplers) return false;
+            const auto& textures = params[0].descriptor_table.ranges[0];
+            const auto& constants = params[1].push_descriptors;
+            return textures.type == descriptor_type::shader_resource_view && textures.dx_register_index == 0
+                   && textures.dx_register_space == 0 && textures.count == 2 && textures.visibility == shader_stage::pixel
+                   && constants.type == descriptor_type::constant_buffer && constants.dx_register_index == 0
+                   && constants.dx_register_space == 0 && constants.count == 1 && constants.visibility == shader_stage::pixel;
+          }
           return params.size() == 6 && params[0].type == pipeline_layout_param_type::push_constants
                  && params[0].push_constants.dx_register_index == 15 && params[0].push_constants.count == 24
                  && params[3].type == pipeline_layout_param_type::descriptor_table

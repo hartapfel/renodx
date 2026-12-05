@@ -67,22 +67,26 @@ float3 SceneNits(float3 scene) {
   return display * shader_injection.diffuse_white_nits;
 }
 
-float3 EncodeHDR10(float3 bt709_nits) {
-  float3 bt2020 = max(0.f, mul(renodx::color::BT709_TO_BT2020_MAT, bt709_nits));
-  return renodx::color::pq::Encode(min(bt2020, shader_injection.peak_white_nits), 1.f);
+float3 EncodeSceneOutput(float3 bt709_nits, bool for_fsr) {
+  float3 bt2020_nits = clamp(mul(renodx::color::BT709_TO_BT2020_MAT, bt709_nits), 0.f, shader_injection.peak_white_nits);
+  if (for_fsr) {
+    // FSR interpolates a 10-bit code-value buffer and calls the UI merge on each output frame.
+    return renodx::color::gamma::Encode(bt2020_nits / shader_injection.peak_white_nits, HUD_GAMMA);
+  }
+  return renodx::color::pq::Encode(bt2020_nits, 1.f);
 }
 
-float VignetteGain(float native_gain, float hdr_gamma) {
-  if (hdr_gamma == 0.f || shader_injection.vignette == 1.f) return native_gain;
+float VignetteGain(float native_gain, bool hdr_effects) {
+  if (!hdr_effects || shader_injection.vignette == 1.f) return native_gain;
   return saturate(1.f - (1.f - native_gain) * shader_injection.vignette);
 }
 
-bool UsePerceptualGrain(float hdr_gamma) {
-  return hdr_gamma != 0.f && shader_injection.film_grain_type != 0.f;
+bool UsePerceptualGrain(bool hdr_effects) {
+  return hdr_effects && shader_injection.film_grain_type != 0.f;
 }
 
 void WriteHDROutputs(float3 scene, float4 overlay, float mask, float4 fade,
-                     uint2 pixel, bool write_hudless,
+                     uint2 pixel, bool write_hudless, bool for_fsr,
                      RWTexture2D<float4> output, RWTexture2D<float4> hudless) {
   float3 scene_nits = SceneNits(scene);
   if (shader_injection.film_grain_type != 0.f && shader_injection.film_grain > 0.f) {
@@ -97,10 +101,10 @@ void WriteHDROutputs(float3 scene, float4 overlay, float mask, float4 fade,
   float3 encoded = renodx::color::gamma::EncodeSafe(scene_nits / ui_white, HUD_GAMMA);
   float3 composite = mask * (encoded * (1.f - overlay.a) + overlay.rgb);
   composite = lerp(composite, fade.rgb, fade.a);
-  output[pixel] = float4(EncodeHDR10(renodx::color::gamma::DecodeSafe(composite, HUD_GAMMA) * ui_white), 1.f);
+  output[pixel] = float4(EncodeSceneOutput(renodx::color::gamma::DecodeSafe(composite, HUD_GAMMA) * ui_white, for_fsr), 1.f);
   if (write_hudless) {
     float3 faded = lerp(encoded, fade.rgb, fade.a);
-    hudless[pixel] = float4(EncodeHDR10(renodx::color::gamma::DecodeSafe(faded, HUD_GAMMA) * ui_white), 1.f);
+    hudless[pixel] = float4(EncodeSceneOutput(renodx::color::gamma::DecodeSafe(faded, HUD_GAMMA) * ui_white, for_fsr), 1.f);
   }
 }
 #endif

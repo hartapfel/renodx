@@ -24,6 +24,9 @@ struct SPIRV_Cross_Input {
 
 void comp_main() {
   uint4 _50 = asuint(ToneMapCBuffer_m0[1u]);
+  // The FSR presenter applies PQ after interpolation on the HDR swapchain.
+  bool for_fsr = ToneMapCBuffer_m0[5u].w == 0.f && ToneMapCBuffer_m0[9u].x == 0.f;
+  bool hdr_effects = ToneMapCBuffer_m0[5u].w != 0.f || for_fsr;
   uint _53 = _50.x + gl_GlobalInvocationID.x;
   uint _54 = _50.y + gl_GlobalInvocationID.y;
   float4 _56 = g_TmPreUIMap.Load(int3(uint2(_53, _54), 0u));
@@ -213,14 +216,14 @@ void comp_main() {
   float _174 = ToneMapCBuffer_m0[4u].z * ((_86 * 2.0f) + (-1.0f));
   float _181 = max(sqrt(dot(float2(_173, _174), float2(_173, _174))) - ToneMapCBuffer_m0[4u].w, 0.0f);
   float _184 = 1.0f / ((_181 * _181) + 1.0f);
-  float _185 = VignetteGain(_184 * _184, ToneMapCBuffer_m0[5u].w);
+  float _185 = VignetteGain(_184 * _184, hdr_effects);
   float _186 = _185 * _111;
   float _187 = _185 * _115;
   float _188 = _185 * _119;
   float _200;
   float _202;
   float _204;
-  if (asuint(ToneMapCBuffer_m0[12u]).y == 0u || UsePerceptualGrain(ToneMapCBuffer_m0[5u].w)) {
+  if (asuint(ToneMapCBuffer_m0[12u]).y == 0u || UsePerceptualGrain(hdr_effects)) {
     _200 = _186;
     _202 = _187;
     _204 = _188;
@@ -242,9 +245,9 @@ void comp_main() {
     _204 = _333 * _188;
   }
   [branch]
-  if (ToneMapCBuffer_m0[5u].w != 0.f && shader_injection.tone_map_type == 1.f && shader_injection.peak_white_nits > 0.f) {
+  if (hdr_effects && shader_injection.tone_map_type == 1.f && shader_injection.peak_white_nits > 0.f) {
     WriteHDROutputs(float3(_200, _202, _204) * (0.18f * g_TmAdaptedLumBuffer[1]), _152, _143, ToneMapCBuffer_m0[8u],
-                    uint2(_53, _54), ToneMapCBuffer_m0[13u].z != 0.f, g_TmOutput, g_TmOutputHudless);
+                    uint2(_53, _54), ToneMapCBuffer_m0[13u].z != 0.f, for_fsr, g_TmOutput, g_TmOutputHudless);
     return;
   }
   float _211 = ToneMapCBuffer_m0[4u].x * g_TmAdaptedLumBuffer[1];

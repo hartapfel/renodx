@@ -6,6 +6,8 @@ Game Brightness controls scene white. UI Brightness controls the HUD and menu wh
 
 The HDR HUD uses a fixed Gamma 2.2 display response for all three scene settings. UI Brightness sets the luminance of opaque white. At the default 203 nits, opaque 50% gray measures about 44.2 nits.
 
+With FSR Frame Generation enabled, Vanilla+ carries the scene through interpolation in peak-normalized Gamma 2.2. The game's FSR UI merge (`0x50C68868`) composites the separate HUD at UI Brightness and encodes the resulting frame as HDR10 PQ.
+
 Peak Brightness defaults to the peak reported by the active HDR display, with a 1,000-nit fallback. Each numbered preset can store a manual peak from 48 to 10,000 nits. Reset returns to the detected default.
 
 ACES Mid Gray defaults to 0.10415. With neutral grading, a 1,000-nit peak and 203-nit game white, an 18% neutral input measures about 20.9 nits at Gamma 2.2.

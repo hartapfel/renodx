@@ -30,7 +30,10 @@ void main(
   float _669;
   uint _369 = (int)(g_TM.m_DispatchOffset.x) + SV_DispatchThreadID.x;
   uint _370 = (int)(g_TM.m_DispatchOffset.y) + SV_DispatchThreadID.y;
-  float3 radiance = SamplePreUIScene(uint2(_369, _370), g_TM.m_HdrGamma != 0.f && shader_injection.tone_map_type == 1.f);
+  // The FSR presenter applies PQ after interpolation on the HDR swapchain.
+  bool for_fsr = g_TM.m_HdrGamma == 0.f && g_TM.m_IsOffscreen == 0.f;
+  bool hdr_effects = g_TM.m_HdrGamma != 0.f || for_fsr;
+  float3 radiance = SamplePreUIScene(uint2(_369, _370), hdr_effects && shader_injection.tone_map_type == 1.f);
   int _375 = select((g_TM.m_MirrorConsts.x != 0), ((uint)((int)(g_TM.m_MirrorConsts.x) - _369)), _369);
   float _380 = (float((uint)_370) + 0.5f) * g_TM.m_PixelScale.y;
   float _391 = ((g_TM.m_PixelScale.x * (float((uint)_369) + 0.5f)) * g_TM.m_SrgbOverlayScale.x) + g_TM.m_SrgbOverlayBias.x;
@@ -41,11 +44,11 @@ void main(
   float _422 = g_TM.m_VignetteVertScale * ((_380 * 2.0f) + -1.0f);
   float _427 = max((sqrt(dot(float2(_421, _422), float2(_421, _422))) - g_TM.m_VignetteCenterClear), 0.0f);
   float _430 = 1.0f / ((_427 * _427) + 1.0f);
-  float _431 = VignetteGain(_430 * _430, g_TM.m_HdrGamma);
+  float _431 = VignetteGain(_430 * _430, hdr_effects);
   float _432 = _431 * radiance.r;
   float _433 = _431 * radiance.g;
   float _434 = _431 * radiance.b;
-  if (g_TM.m_DoFilmGrain != 0u && !UsePerceptualGrain(g_TM.m_HdrGamma)) {
+  if (g_TM.m_DoFilmGrain != 0u && !UsePerceptualGrain(hdr_effects)) {
     uint _439 = (int)(g_TM.m_GrainTexOffset.x) + _375;
     uint _440 = (int)(g_TM.m_GrainTexOffset.y) + _370;
     int _441 = g_TM.m_GrainTexOffset.y ^ g_TM.m_GrainTexOffset.x;
@@ -64,9 +67,9 @@ void main(
   }
   float _489 = g_TmAdaptedLumBuffer[1];
   [branch]
-  if (g_TM.m_HdrGamma != 0.f && shader_injection.tone_map_type == 1.f && shader_injection.peak_white_nits > 0.f) {
+  if (hdr_effects && shader_injection.tone_map_type == 1.f && shader_injection.peak_white_nits > 0.f) {
     WriteHDROutputs(float3(_484, _485, _486) * (0.18f * _489), _404, _398, g_TM.m_FullScreenFade,
-                    uint2(_369, _370), g_TM.m_WriteHudless != 0.f, g_TmOutput, g_TmOutputHudless);
+                    uint2(_369, _370), g_TM.m_WriteHudless != 0.f, for_fsr, g_TmOutput, g_TmOutputHudless);
     return;
   }
   float _491 = g_TM.m_AcesMiddleGray * _489;
