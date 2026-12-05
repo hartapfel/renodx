@@ -1,5 +1,5 @@
-#ifndef SRC_GAMES_SPIDERMANREMASTERED_HDR_HLSLI_
-#define SRC_GAMES_SPIDERMANREMASTERED_HDR_HLSLI_
+#ifndef SRC_GAMES_SPIDERMAN_2018_MILES_HDR_HLSLI_
+#define SRC_GAMES_SPIDERMAN_2018_MILES_HDR_HLSLI_
 
 #include "./shared.h"
 
@@ -60,9 +60,13 @@ float3 SceneNits(float3 scene) {
   return display * shader_injection.diffuse_white_nits;
 }
 
-float3 EncodeHDR10(float3 bt709_nits) {
-  float3 bt2020 = max(0.f, mul(renodx::color::BT709_TO_BT2020_MAT, bt709_nits));
-  return renodx::color::pq::Encode(min(bt2020, shader_injection.peak_white_nits), 1.f);
+float3 EncodeSceneOutput(float3 bt709_nits, bool for_fsr) {
+  float3 bt2020_nits = clamp(mul(renodx::color::BT709_TO_BT2020_MAT, bt709_nits), 0.f, shader_injection.peak_white_nits);
+  if (for_fsr) {
+    // FSR interpolates a 10-bit code-value buffer and calls the UI merge on each output frame.
+    return renodx::color::gamma::Encode(bt2020_nits / shader_injection.peak_white_nits, HUD_GAMMA);
+  }
+  return renodx::color::pq::Encode(bt2020_nits, 1.f);
 }
 
 #endif

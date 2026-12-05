@@ -151,9 +151,10 @@ void main(uint3 thread : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
     code = lerp(code, filter, g_TM.m_ColorFilterStrength);
     composite = lerp(composite, filter, g_TM.m_ColorFilterStrength);
   }
-  output_image[pixel] = float4(EncodeHDR10(renodx::color::gamma::DecodeSafe(composite, HUD_GAMMA) * shader_injection.graphics_white_nits), 1.f);
+  const bool for_fsr = g_TM.m_HdrGamma == 0.f && g_TM.m_WriteHudless != 0.f;
+  output_image[pixel] = float4(EncodeSceneOutput(renodx::color::gamma::DecodeSafe(composite, HUD_GAMMA) * shader_injection.graphics_white_nits, for_fsr), 1.f);
   if (g_TM.m_WriteHudless != 0.f) {
-    hudless[pixel] = float4(EncodeHDR10(renodx::color::gamma::DecodeSafe(code, HUD_GAMMA) * shader_injection.graphics_white_nits), 1.f);
+    hudless[pixel] = float4(EncodeSceneOutput(renodx::color::gamma::DecodeSafe(code, HUD_GAMMA) * shader_injection.graphics_white_nits, for_fsr), 1.f);
   }
 #endif
 }
