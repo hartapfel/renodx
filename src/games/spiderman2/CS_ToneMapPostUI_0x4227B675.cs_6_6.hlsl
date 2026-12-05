@@ -1,4 +1,4 @@
-#include "./shared.h"
+#include "./hdr.hlsli"
 
 cbuffer GlobalViewportCBufferUBO : register(b0, space0) {
   float4 GlobalViewportCBuffer_m0[38] : packoffset(c0);
@@ -10,7 +10,7 @@ cbuffer ToneMapCBufferUBO : register(b2, space0) {
 
 Texture3D<float4> g_TmToneMapLookup : register(t0, space0);
 Texture2D<float4> g_TmFilmGrainNoise : register(t7, space0);
-Buffer<uint4> g_TmAdaptedLumBuffer : register(t8, space0);
+StructuredBuffer<float> g_TmAdaptedLumBuffer : register(t8, space0);
 Texture2D<float4> g_TmSrgbOverlayMap : register(t9, space0);
 Texture2D<float4> g_TmPreUIMap : register(t6, space0);
 RWTexture2D<float4> g_TmOutput : register(u0, space0);
@@ -213,14 +213,14 @@ void comp_main() {
   float _174 = ToneMapCBuffer_m0[4u].z * ((_86 * 2.0f) + (-1.0f));
   float _181 = max(sqrt(dot(float2(_173, _174), float2(_173, _174))) - ToneMapCBuffer_m0[4u].w, 0.0f);
   float _184 = 1.0f / ((_181 * _181) + 1.0f);
-  float _185 = _184 * _184;
+  float _185 = VignetteGain(_184 * _184, ToneMapCBuffer_m0[5u].w);
   float _186 = _185 * _111;
   float _187 = _185 * _115;
   float _188 = _185 * _119;
   float _200;
   float _202;
   float _204;
-  if (asuint(ToneMapCBuffer_m0[12u]).y == 0u) {
+  if (asuint(ToneMapCBuffer_m0[12u]).y == 0u || UsePerceptualGrain(ToneMapCBuffer_m0[5u].w)) {
     _200 = _186;
     _202 = _187;
     _204 = _188;
@@ -241,7 +241,13 @@ void comp_main() {
     _202 = _333 * _187;
     _204 = _333 * _188;
   }
-  float _211 = ToneMapCBuffer_m0[4u].x * asfloat(g_TmAdaptedLumBuffer.Load(1u).x);
+  [branch]
+  if (ToneMapCBuffer_m0[5u].w != 0.f && shader_injection.tone_map_type == 1.f && shader_injection.peak_white_nits > 0.f) {
+    WriteHDROutputs(float3(_200, _202, _204) * (0.18f * g_TmAdaptedLumBuffer[1]), _152, _143, ToneMapCBuffer_m0[8u],
+                    uint2(_53, _54), ToneMapCBuffer_m0[13u].z != 0.f, g_TmOutput, g_TmOutputHudless);
+    return;
+  }
+  float _211 = ToneMapCBuffer_m0[4u].x * g_TmAdaptedLumBuffer[1];
   float4 _229 = g_TmToneMapLookup.SampleLevel(g_LinearClampSampler, float3((log2(_211 * _200) * 0.0538194440305233001708984375f) + 0.553819477558135986328125f, (log2(_211 * _202) * 0.0538194440305233001708984375f) + 0.553819477558135986328125f, (log2(_211 * _204) * 0.0538194440305233001708984375f) + 0.553819477558135986328125f), 0.0f);
   float _241 = (ToneMapCBuffer_m0[9u].w != 0.0f) ? ToneMapCBuffer_m0[9u].z : 1.0f;
   float _242 = _241 * _229.x;
@@ -264,28 +270,16 @@ void comp_main() {
   float _508;
   float _509;
   if (ToneMapCBuffer_m0[5u].w != 0.0f) {
-#if RENODX_ENABLE_GAMMA_ADJUST
-    float _386 = exp2(log2(_267) * RENODX_GAMMA_ADJUST_VALUE);
-    float _387 = exp2(log2(_268) * RENODX_GAMMA_ADJUST_VALUE);
-    float _388 = exp2(log2(_269) * RENODX_GAMMA_ADJUST_VALUE);
-#else
     float _386 = exp2(log2(_267) * ToneMapCBuffer_m0[5u].w);
     float _387 = exp2(log2(_268) * ToneMapCBuffer_m0[5u].w);
     float _388 = exp2(log2(_269) * ToneMapCBuffer_m0[5u].w);
-#endif
     float _389 = ToneMapCBuffer_m0[10u].x * 9.9999997473787516355514526367188e-05f;
     float _419 = exp2(log2(mad(0.0432999990880489349365234375f, _388, mad(0.329299986362457275390625f, _387, _386 * 0.627399981021881103515625f)) * _389) * 0.1593017578125f);
     float _420 = exp2(log2(mad(0.011400000192224979400634765625f, _388, mad(0.91949999332427978515625f, _387, _386 * 0.069099999964237213134765625f)) * _389) * 0.1593017578125f);
     float _421 = exp2(log2(mad(0.895600020885467529296875f, _388, mad(0.087999999523162841796875f, _387, _386 * 0.01640000008046627044677734375f)) * _389) * 0.1593017578125f);
-#if RENODX_ENABLE_GAMMA_ADJUST
-    float _456 = exp2(log2(_276) * RENODX_GAMMA_ADJUST_VALUE);
-    float _457 = exp2(log2(_277) * RENODX_GAMMA_ADJUST_VALUE);
-    float _458 = exp2(log2(_278) * RENODX_GAMMA_ADJUST_VALUE);
-#else
     float _456 = exp2(log2(_276) * ToneMapCBuffer_m0[5u].w);
     float _457 = exp2(log2(_277) * ToneMapCBuffer_m0[5u].w);
     float _458 = exp2(log2(_278) * ToneMapCBuffer_m0[5u].w);
-#endif
     float _477 = exp2(log2(mad(0.0432999990880489349365234375f, _458, mad(0.329299986362457275390625f, _457, _456 * 0.627399981021881103515625f)) * _389) * 0.1593017578125f);
     float _478 = exp2(log2(mad(0.011400000192224979400634765625f, _458, mad(0.91949999332427978515625f, _457, _456 * 0.069099999964237213134765625f)) * _389) * 0.1593017578125f);
     float _479 = exp2(log2(mad(0.895600020885467529296875f, _458, mad(0.087999999523162841796875f, _457, _456 * 0.01640000008046627044677734375f)) * _389) * 0.1593017578125f);
