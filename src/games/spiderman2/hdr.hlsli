@@ -35,17 +35,20 @@ float4 SampleLook(float3 uvw, uint offset) {
 float3 ApplyDisplayLook(float3 code, float4 look) {
   const float3 luma = float3(0.2126f, 0.7152f, 0.0722f);
   float y0 = dot(saturate(code), luma);
-  float y1 = dot(look.rgb, luma);
-  float preserve = max(1.f, (y0 + 0.02f) / (y1 + 0.02f));
+  float y1 = max(0.f, dot(look.rgb, luma));
+  float preserve = y1 > 0.f ? max(1.f, (y0 + 0.02f) / (y1 + 0.02f)) : 1.f;
   code = look.rgb * max(code, 1.f) * lerp(preserve, 1.f, smoothstep(0.f, 1.f, 4.f * pow(y1, 2.4f)));
   return look.a != 0.f ? dot(code, luma).xxx : code;
 }
 
 float3 SceneNits(float3 scene) {
-  // The input shaper spans -10 to +8 stops. Interpolate the log gain so a
-  // neutral game grade also passes zero and out-of-range highlights exactly.
-  float3 coords = (log2(max(scene, exp2(-10.f))) + 10.f) / 18.f;
-  float3 graded_scene = max(0.f, (scene + exp2(-10.f)) * exp2(SampleLook(coords, 0u).rgb) - exp2(-10.f));
+  // Below the first log sample, interpolate from zero to the decoded edge.
+  // A fixed log offset here would lift or clip channels with non-unit gain.
+  const float first = exp2(-10.f);
+  scene = max(0.f, scene);
+  float3 coords = (log2(max(scene, first)) + 10.f) / 18.f;
+  float3 offset = min(scene, first);
+  float3 graded_scene = max(0.f, (scene + offset) * exp2(SampleLook(coords, 0u).rgb) - offset);
   renodx::color::grade::Config grade = renodx::color::grade::config::Create(
       shader_injection.exposure, shader_injection.highlights, shader_injection.shadows,
       shader_injection.contrast, shader_injection.flare, shader_injection.saturation,
@@ -58,12 +61,27 @@ float3 SceneNits(float3 scene) {
   float3 display = renodx::tonemap::config::ApplyACES(graded_scene, aces);
 
   float3 code = renodx::color::srgb::Encode(max(0.f, display));
-  code = ApplyDisplayLook(code, SampleLook(saturate(code), DISPLAY_LOOK));
-  display = renodx::color::srgb::Decode(code);
-  if (shader_injection.gamma_correction != 0.f) {
-    float gamma = shader_injection.gamma_correction == 1.f ? 2.2f : 2.4f;
-    display = renodx::color::correct::GammaSafe(display, false, gamma);
+  float3 bounded = saturate(code);
+  float4 look = SampleLook(bounded, DISPLAY_LOOK);
+  // A tinted black texel can pin a channel above black throughout the toe.
+  // Keep the neutral pedestal. Treat offsets above two sRGB LUT intervals
+  // progressively as an authored tint and leave four or more untouched.
+  float3 black = max(0.f, game_looks[DISPLAY_LOOK].rgb);
+  float3 tint = black - renodx::math::Min(black);
+  const float step_size = 1.f / (LOOK_SIZE - 1.f);
+  float chroma = renodx::math::Max(tint);
+  float width = min(2.f * chroma, 4.f * step_size);
+  float level = renodx::math::Max(bounded);
+  if (level < width) {
+    float strength = 1.f - smoothstep(2.f * step_size, 4.f * step_size, chroma);
+    look.rgb -= min(tint, max(0.f, look.rgb - bounded)) * strength * (1.f - smoothstep(0.f, width, level));
   }
+  code = ApplyDisplayLook(code, look);
+  // Decode the display codes once using the selected EOTF.
+  float gamma = shader_injection.gamma_correction == 1.f ? 2.2f : 2.4f;
+  display = shader_injection.gamma_correction == 0.f
+                ? renodx::color::srgb::DecodeSafe(code)
+                : renodx::color::gamma::DecodeSafe(code, gamma);
   return display * shader_injection.diffuse_white_nits;
 }
 
