@@ -15,5 +15,6 @@ Bloom, Vignette and Chromatic Aberration scale the corresponding enabled game ef
 3. At the 203-nit UI default, opaque white should measure about 203 nits and 50% gray about 44.2 nits in the decoded HDR10 buffer. Change UI Brightness and check an uncovered scene region. Repeat with Game Brightness and observe opaque text.
 4. Compare the effects at 0, 50 and 100 on a bright light and a textured frame edge. Switch between numbered presets and check that each retains its settings.
 5. In DevKit, the combined compositor `0xB5DBD65C` writes HDR10 output at u0 and the optional HUDless output at u1. With DLSS Frame Generation active, compare u1 and the UI at t12 with the NGX `HUDLess` and `UI` tags. HDR flip `0x794C7595` presents the calibrated image.
+6. In each game, compare the same dark scene in Vanilla+ before and after the update. Inspect hair or foliage beside a lit surface. Decode PQ to linear BT.2020, then convert to BT.709 before checking individual channels. Check that blue no longer stays elevated as the other channels approach black, and compare midtones and highlights at the same exposure.
 
 FSR Frame Generation uses a separate UI merge (`0x55D93252`). The scene is carried through interpolation as a peak-normalized Gamma 2.2 signal. The merge composites the separate HUD and writes HDR10 PQ on each presented frame.
