@@ -100,30 +100,33 @@ void OnDestroyDevice(reshade::api::device* device) {
 
 bool OnDispatch(reshade::api::command_list* cmd, uint32_t x, uint32_t y, uint32_t z) {
   using namespace reshade::api;
-  auto* shader_state = renodx::utils::shader::GetCurrentState(cmd);
-  if (shader_state == nullptr) return false;
+  namespace state = renodx::utils::state;
   auto* look = cmd->get_device()->get_private_data<LookData>();
   if (!look->pipelines_ready || !look->hdr_output.load()) return false;
-  auto* compute = renodx::utils::shader::GetCurrentComputeState(shader_state);
-  auto hash = renodx::utils::shader::GetCurrentComputeShaderHash(compute);
+  state::CommandListStateCache cache;
+  const auto hash = state::GetCurrentShaderHash(cmd, pipeline_stage::compute_shader, &cache);
   const auto it = look->pipelines.find(hash);
   if (it == look->pipelines.end()) return false;
   const bool builder = hash == 0x2FB33141u || hash == 0x367404A4u || hash == 0x0BAE0186u
                        || hash == 0x95586763u || hash == 0x83FBD99Du || hash == 0x0B03155Cu;
   if (!builder && (!IsVanillaPlus() || !look->ready.load())) return false;
-  const auto* state = renodx::utils::state::GetCurrentState(cmd);
-  if (!state || !compute->pipeline.handle || !state->compute_pipeline_layout.handle
-      || state->compute_descriptor_tables.size() != 4
-      || std::ranges::any_of(state->compute_descriptor_tables, [](descriptor_table t) { return t.handle == 0; })) return false;
+  const auto compute = state::GetBoundShaderPipeline(cmd, pipeline_stage::compute_shader, &cache);
+  const auto bindings = state::CopyBoundDescriptorTables(cmd, state::PipelineBindPoint::COMPUTE, &cache);
+  if (!compute.handle || !bindings || !bindings->known || !bindings->layout.handle || bindings->tables.size() != 4) return false;
+  descriptor_table tables[4];
+  for (uint32_t i = 0; i < 4; ++i) {
+    tables[i] = bindings->tables[i];
+    if (!tables[i].handle) return false;
+  }
 
   if (builder) cmd->barrier(look->buffer, resource_usage::unordered_access, resource_usage::unordered_access);
   cmd->bind_pipeline(pipeline_stage::compute_shader, it->second);
-  cmd->bind_descriptor_tables(shader_stage::all_compute, look->layout, 0, 4, state->compute_descriptor_tables.data());
+  cmd->bind_descriptor_tables(shader_stage::all_compute, look->layout, 0, 4, tables);
   cmd->push_constants(shader_stage::all_compute, look->layout, 4, 0, sizeof(shader_injection) / 4, &shader_injection);
   reinterpret_cast<ID3D12GraphicsCommandList*>(cmd->get_native())->SetComputeRootUnorderedAccessView(5, reinterpret_cast<ID3D12Resource*>(look->buffer.handle)->GetGPUVirtualAddress());
   cmd->dispatch(x, y, z);
-  cmd->bind_pipeline(pipeline_stage::compute_shader, compute->pipeline);
-  cmd->bind_descriptor_tables(shader_stage::all_compute, state->compute_pipeline_layout, 0, 4, state->compute_descriptor_tables.data());
+  cmd->bind_pipeline(pipeline_stage::compute_shader, compute);
+  cmd->bind_descriptor_tables(shader_stage::all_compute, bindings->layout, 0, 4, tables);
   if (builder) {
     cmd->barrier(look->buffer, resource_usage::unordered_access, resource_usage::unordered_access);
     if (!look->ready.exchange(true)) reshade::log::message(reshade::log::level::info, "Spider-Man HDR: HDR display grading LUT ready.");
@@ -506,6 +509,9 @@ BOOL APIENTRY DllMain(HMODULE h_module, DWORD fdw_reason, LPVOID lpv_reserved) {
                  && constants.type == descriptor_type::constant_buffer && constants.dx_register_index == 0
                  && constants.dx_register_space == 0 && constants.count == 1 && constants.visibility == shader_stage::pixel;
         };
+        // The companion LUT and compositor need the game's four compute tables.
+        renodx::utils::state::use_pipeline_tracking = true;
+        renodx::utils::state::use_descriptor_tables = true;
         renodx::mods::shader::expected_constant_buffer_index = 13;
         renodx::mods::shader::expected_constant_buffer_space = 50;
         renodx::mods::shader::force_pipeline_cloning = true;
