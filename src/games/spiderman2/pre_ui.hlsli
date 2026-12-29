@@ -75,7 +75,7 @@ groupshared float _global_0[128];
 // Lilium's luminance RCAS, at the native radiance sharpening stage. Normalize
 // the exposed BT.709 neighborhood to 125 scene whites, as in Ghost of Tsushima.
 float LiliumSharpeningGain(float2 uv) {
-  if (shader_injection.sharpening <= 0.f) return 1.f;
+  if (CUSTOM_SHARPENING <= 0.f) return 1.f;
   const float3 weights = renodx::color::BT709_TO_XYZ_MAT[1] * (0.18f * g_TM.m_InvAdaptationLum / 125.f);
   const float center = dot(weights, g_TmRadianceMap.SampleLevel(g_LinearClampSampler, uv, 0));
   if (center <= 0.f) return 1.f;
@@ -91,7 +91,7 @@ float LiliumSharpeningGain(float2 uv) {
   const float limited_max = min(ring_max, 0.99f);
   const float hit_min = ring_min / (4.f * limited_max);
   const float hit_max = (1.f - limited_max) / (4.f * ring_min - 4.f);
-  float lobe = clamp(max(-hit_min, hit_max), -0.1875f, 0.f) * shader_injection.sharpening;
+  float lobe = clamp(max(-hit_min, hit_max), -0.1875f, 0.f) * CUSTOM_SHARPENING;
   const float sum = north + south + east + west;
   lobe *= 1.f - 0.5f * saturate(abs(0.25f * sum - center) / range);
   return clamp((sum * lobe + center) / ((4.f * lobe + 1.f) * center), 0.f, 4.f);
@@ -110,7 +110,7 @@ float3 SamplePreUIScene(uint2 pixel, bool effects) {
   float _360;
   float _361;
   float _362;
-  if (effects && shader_injection.sharpening_type != 0.f) {
+  if (effects && CUSTOM_SHARPENING_TYPE != 0.f) {
     float2 uv = (float2(_39, pixel.y) + 0.5f) * g_TM.m_PixelScale;
     _168 = LiliumSharpeningGain(uv);
   } else if (g_TM.m_DoSharpen != 0u) {
@@ -138,7 +138,7 @@ float3 SamplePreUIScene(uint2 pixel, bool effects) {
   float _176 = g_TM.m_PixelScale.x * (float((uint)_39) + 0.5f);
   float _177 = g_TM.m_PixelScale.y * (float((uint)pixel.y) + 0.5f);
   float3 _180 = g_TmRadianceMap.SampleLevel(g_LinearClampSampler, float2(_176, _177), 0.0f);
-  float ca_strength = effects ? shader_injection.chromatic_aberration : 1.f;
+  float ca_strength = effects ? CUSTOM_CHROMATIC_ABERRATION : 1.f;
   if (g_TM.m_DoChromaticAB != 0u && ca_strength > 0.f) {
     float _190 = (_176 * 2.0f) + -1.0f;
     float _191 = ((_177 * 2.0f) * g_TM.m_InvAspectRatio) - g_TM.m_InvAspectRatio;
@@ -189,7 +189,7 @@ float3 SamplePreUIScene(uint2 pixel, bool effects) {
   float _251 = _248 * _247;
   if (!(g_TM.m_DoBloom == 0)) {
     float3 _254 = g_TmBloomMap.SampleLevel(g_LinearClampSampler, float2(_176, _177), 0.0f);
-    if (effects) _254 *= shader_injection.bloom;
+    if (effects) _254 *= CUSTOM_BLOOM;
     _262 = (_254.x + _249);
     _263 = (_254.y + _250);
     _264 = (_254.z + _251);

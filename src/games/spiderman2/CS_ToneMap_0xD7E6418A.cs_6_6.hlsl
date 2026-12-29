@@ -33,7 +33,7 @@ void main(
   // The FSR presenter applies PQ after interpolation on the HDR swapchain.
   bool for_fsr = g_TM.m_HdrGamma == 0.f && g_TM.m_IsOffscreen == 0.f;
   bool hdr_effects = g_TM.m_HdrGamma != 0.f || for_fsr;
-  float3 radiance = SamplePreUIScene(uint2(_369, _370), hdr_effects && shader_injection.tone_map_type == 1.f);
+  float3 radiance = SamplePreUIScene(uint2(_369, _370), hdr_effects && TONE_MAP_IS_VANILLA_PLUS);
   int _375 = select((g_TM.m_MirrorConsts.x != 0), ((uint)((int)(g_TM.m_MirrorConsts.x) - _369)), _369);
   float _380 = (float((uint)_370) + 0.5f) * g_TM.m_PixelScale.y;
   float _391 = ((g_TM.m_PixelScale.x * (float((uint)_369) + 0.5f)) * g_TM.m_SrgbOverlayScale.x) + g_TM.m_SrgbOverlayBias.x;
@@ -67,7 +67,7 @@ void main(
   }
   float _489 = g_TmAdaptedLumBuffer[1];
   [branch]
-  if (hdr_effects && shader_injection.tone_map_type == 1.f && shader_injection.peak_white_nits > 0.f) {
+  if (hdr_effects && TONE_MAP_IS_VANILLA_PLUS && RENODX_PEAK_WHITE_NITS > 0.f) {
     WriteHDROutputs(float3(_484, _485, _486) * (0.18f * _489), _404, _398, g_TM.m_FullScreenFade,
                     uint2(_369, _370), g_TM.m_WriteHudless != 0.f, for_fsr, g_TmOutput, g_TmOutputHudless);
     return;

@@ -245,7 +245,7 @@ void comp_main() {
     _204 = _333 * _188;
   }
   [branch]
-  if (hdr_effects && shader_injection.tone_map_type == 1.f && shader_injection.peak_white_nits > 0.f) {
+  if (hdr_effects && TONE_MAP_IS_VANILLA_PLUS && RENODX_PEAK_WHITE_NITS > 0.f) {
     WriteHDROutputs(float3(_200, _202, _204) * (0.18f * g_TmAdaptedLumBuffer[1]), _152, _143, ToneMapCBuffer_m0[8u],
                     uint2(_53, _54), ToneMapCBuffer_m0[13u].z != 0.f, for_fsr, g_TmOutput, g_TmOutputHudless);
     return;

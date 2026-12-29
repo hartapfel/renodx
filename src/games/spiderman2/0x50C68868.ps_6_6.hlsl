@@ -23,11 +23,11 @@ float4 main(noperspective float4 position : SV_Position, float2 uv : TEXCOORD0) 
     return float4(code, 1.f);
   }
 
-  float3 bt2020_nits = renodx::color::gamma::Decode(scene, HUD_GAMMA) * shader_injection.peak_white_nits;
+  float3 bt2020_nits = renodx::color::gamma::Decode(scene, HUD_GAMMA) * RENODX_PEAK_WHITE_NITS;
   if (ui.a == 0.f && all(ui.rgb == 0.f)) return float4(renodx::color::pq::Encode(bt2020_nits, 1.f), 1.f);
   float3 scene_code = renodx::color::gamma::EncodeSafe(
-      mul(renodx::color::BT2020_TO_BT709_MAT, bt2020_nits) / shader_injection.graphics_white_nits, HUD_GAMMA);
+      mul(renodx::color::BT2020_TO_BT709_MAT, bt2020_nits) / RENODX_GRAPHICS_WHITE_NITS, HUD_GAMMA);
   float3 composite = scene_code * (1.f - ui.a) + ui.rgb;
-  float3 nits = renodx::color::gamma::DecodeSafe(composite, HUD_GAMMA) * shader_injection.graphics_white_nits;
+  float3 nits = renodx::color::gamma::DecodeSafe(composite, HUD_GAMMA) * RENODX_GRAPHICS_WHITE_NITS;
   return float4(EncodeSceneOutput(nits, false), 1.f);
 }

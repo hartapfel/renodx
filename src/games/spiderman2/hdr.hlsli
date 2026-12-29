@@ -50,14 +50,14 @@ float3 SceneNits(float3 scene) {
   float3 offset = min(scene, first);
   float3 graded_scene = max(0.f, (scene + offset) * exp2(SampleLook(coords, 0u).rgb) - offset);
   renodx::color::grade::Config grade = renodx::color::grade::config::Create(
-      shader_injection.exposure, shader_injection.highlights, shader_injection.shadows,
-      shader_injection.contrast, shader_injection.flare, shader_injection.saturation,
-      shader_injection.blowout, 0.f, 0.f, 0.f, 1.f - shader_injection.highlight_saturation);
+      RENODX_TONE_MAP_EXPOSURE, RENODX_TONE_MAP_HIGHLIGHTS, RENODX_TONE_MAP_SHADOWS,
+      RENODX_TONE_MAP_CONTRAST, RENODX_TONE_MAP_FLARE, RENODX_TONE_MAP_SATURATION,
+      RENODX_TONE_MAP_BLOWOUT, 0.f, 0.f, 0.f, 1.f - RENODX_TONE_MAP_HIGHLIGHT_SATURATION);
   graded_scene = renodx::color::grade::config::ApplyUserColorGrading(graded_scene, grade);
   renodx::tonemap::Config aces = renodx::tonemap::config::Create(
-      renodx::tonemap::config::type::ACES, shader_injection.peak_white_nits,
-      shader_injection.diffuse_white_nits, shader_injection.gamma_correction);
-  aces.mid_gray_value = shader_injection.aces_mid_gray;
+      renodx::tonemap::config::type::ACES, RENODX_PEAK_WHITE_NITS,
+      RENODX_DIFFUSE_WHITE_NITS, RENODX_GAMMA_CORRECTION);
+  aces.mid_gray_value = TONE_MAP_ACES_MID_GRAY;
   float3 display = renodx::tonemap::config::ApplyACES(graded_scene, aces);
 
   float3 code = renodx::color::srgb::Encode(max(0.f, display));
@@ -78,42 +78,42 @@ float3 SceneNits(float3 scene) {
   }
   code = ApplyDisplayLook(code, look);
   // Decode the display codes once using the selected EOTF.
-  float gamma = shader_injection.gamma_correction == 1.f ? 2.2f : 2.4f;
-  display = shader_injection.gamma_correction == 0.f
+  float gamma = RENODX_GAMMA_CORRECTION == 1.f ? 2.2f : 2.4f;
+  display = RENODX_GAMMA_CORRECTION == 0.f
                 ? renodx::color::srgb::DecodeSafe(code)
                 : renodx::color::gamma::DecodeSafe(code, gamma);
-  return display * shader_injection.diffuse_white_nits;
+  return display * RENODX_DIFFUSE_WHITE_NITS;
 }
 
 float3 EncodeSceneOutput(float3 bt709_nits, bool for_fsr) {
-  float3 bt2020_nits = clamp(mul(renodx::color::BT709_TO_BT2020_MAT, bt709_nits), 0.f, shader_injection.peak_white_nits);
+  float3 bt2020_nits = clamp(mul(renodx::color::BT709_TO_BT2020_MAT, bt709_nits), 0.f, RENODX_PEAK_WHITE_NITS);
   if (for_fsr) {
     // FSR interpolates a 10-bit code-value buffer and calls the UI merge on each output frame.
-    return renodx::color::gamma::Encode(bt2020_nits / shader_injection.peak_white_nits, HUD_GAMMA);
+    return renodx::color::gamma::Encode(bt2020_nits / RENODX_PEAK_WHITE_NITS, HUD_GAMMA);
   }
   return renodx::color::pq::Encode(bt2020_nits, 1.f);
 }
 
 float VignetteGain(float native_gain, bool hdr_effects) {
-  if (!hdr_effects || shader_injection.vignette == 1.f) return native_gain;
-  return saturate(1.f - (1.f - native_gain) * shader_injection.vignette);
+  if (!hdr_effects || CUSTOM_VIGNETTE == 1.f) return native_gain;
+  return saturate(1.f - (1.f - native_gain) * CUSTOM_VIGNETTE);
 }
 
 bool UsePerceptualGrain(bool hdr_effects) {
-  return hdr_effects && shader_injection.film_grain_type != 0.f;
+  return hdr_effects && CUSTOM_FILM_GRAIN_TYPE != 0.f;
 }
 
 void WriteHDROutputs(float3 scene, float4 overlay, float mask, float4 fade,
                      uint2 pixel, bool write_hudless, bool for_fsr,
                      RWTexture2D<float4> output, RWTexture2D<float4> hudless) {
   float3 scene_nits = SceneNits(scene);
-  if (shader_injection.film_grain_type != 0.f && shader_injection.film_grain > 0.f) {
-    float3 hash = renodx::random::Hash33(float3(pixel, shader_injection.random_seed * 8192.f));
+  if (CUSTOM_FILM_GRAIN_TYPE != 0.f && CUSTOM_FILM_GRAIN_STRENGTH > 0.f) {
+    float3 hash = renodx::random::Hash33(float3(pixel, CUSTOM_RANDOM * 8192.f));
     scene_nits = renodx::effects::ApplyFilmGrain(scene_nits, hash.xy, hash.z,
-                                                shader_injection.film_grain * 0.03f,
-                                                shader_injection.diffuse_white_nits);
+                                                CUSTOM_FILM_GRAIN_STRENGTH * 0.03f,
+                                                RENODX_DIFFUSE_WHITE_NITS);
   }
-  float ui_white = shader_injection.graphics_white_nits;
+  float ui_white = RENODX_GRAPHICS_WHITE_NITS;
   // The UNORM HUD stores premultiplied SDR code values. Composite in code
   // space as the SDR game does, then apply the target display EOTF.
   float3 encoded = renodx::color::gamma::EncodeSafe(scene_nits / ui_white, HUD_GAMMA);

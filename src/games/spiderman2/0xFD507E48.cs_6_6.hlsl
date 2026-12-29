@@ -73,7 +73,7 @@ void main(
   float _34 = _21 * 0.05563005059957504f;
   float _35 = mad(_24, -0.20397689938545227f, _34);
   float _36 = mad(_27, 1.0569716691970825f, _35);
-  if (shader_injection.peak_white_nits > 0.f) {
+  if (RENODX_PEAK_WHITE_NITS > 0.f) {
     uint index = LookIndex(SV_DispatchThreadID);
     float3 cell = float3(_16, _17, _18);
     float3 graded = max(0.f, float3(_30, _33, _36));

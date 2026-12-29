@@ -398,12 +398,12 @@ void main(
   float _440 = native_xyz.z;
   // Capture the native white-balanced scene before the ACES RRT, and the
   // display LUTs before either receives the game's HDR calibration.
-  if (shader_injection.peak_white_nits > 0.f) {
+  if (RENODX_PEAK_WHITE_NITS > 0.f) {
     uint index = LookIndex(SV_DispatchThreadID);
     float3 input_cell = float3(_19, _20, _21);
     float3 scene_xyz = native_xyz;
-    if (shader_injection.native_contrast_offset != 0.f) {
-      scene_xyz = FinishSceneGrade(log_color, g_TML.m_Contrast - shader_injection.native_contrast_offset);
+    if (CUSTOM_NATIVE_CONTRAST_OFFSET != 0.f) {
+      scene_xyz = FinishSceneGrade(log_color, g_TML.m_Contrast - CUSTOM_NATIVE_CONTRAST_OFFSET);
     }
     float3 graded = max(0.f, mul(renodx::color::XYZ_TO_BT709_MAT, scene_xyz));
     game_looks[index] = float4(log2((graded + exp2(-10.f)) / (input_cell + exp2(-10.f))), 0.f);
