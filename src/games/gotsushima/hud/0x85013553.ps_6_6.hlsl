@@ -1,4 +1,4 @@
-#include "../ui.hlsli"
+#include "../display.hlsli"
 
 ByteAddressBuffer t1_space1 : register(t1, space1);
 
@@ -95,15 +95,15 @@ float4 main(
       float _73 = 3.0f - _72;
       float _74 = _71 * _71;
       float _75 = _74 * _73;
-      float _78 = cbufGlobal_264 * _60;
+      float _78 = UIToComposition() * _60;
       float _79 = _60 - _61;
       float _80 = _60 - _63;
       float _81 = _79 * _30.x;
       float _82 = _80 * _30.x;
       float _83 = _81 + _61;
-      float _84 = _83 * cbufGlobal_264;
+      float _84 = _83 * UIToComposition();
       float _85 = _82 + _63;
-      float _86 = _85 * cbufGlobal_264;
+      float _86 = _85 * UIToComposition();
       float _87 = _33.x - _78;
       float _88 = _33.y - _84;
       float _89 = _33.z - _86;
@@ -127,20 +127,8 @@ float4 main(
       SV_Target.y = _108;
       SV_Target.z = _109;
       SV_Target.w = _75;
-      if (GhostIsUIOverrideActive()) {
-        // RGB is straight alpha; _75 is only the output fade/coverage.
-        // The tint is mixed AFTER native HUD scaling. Express it in the
-        // same unscaled domain as the video before replacing that scaling.
-        // At zero native scale, retain the tint instead of dividing by zero.
-        const float3 ghost_video = lerp(
-            float3(_60, _83, _85),
-            GhostIsSDRReference()
-                ? _33.rgb
-                : renodx::math::DivideSafe(_33.rgb, cbufGlobal_264.xxx, _33.rgb),
-            _33.w);
-        // SDR decode/gamma -> linear BT.709-to-BT.2020 -> composition encoding.
-        // Native output dither stays after encoding, outside the transform.
-        SV_Target.rgb = GhostRenderUI(ghost_video, 1.f) + _106;
+      if (shader_injection.tone_map_type == 2.f) {
+        SV_Target.rgb = ComposePsychoVUI(SV_Target.rgb, 1.f);
       }
     }
   }

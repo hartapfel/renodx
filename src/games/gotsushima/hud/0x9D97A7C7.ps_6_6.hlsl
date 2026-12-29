@@ -1,4 +1,4 @@
-#include "../ui.hlsli"
+#include "../display.hlsli"
 
 ByteAddressBuffer t1_space1 : register(t1, space1);
 
@@ -228,15 +228,13 @@ float4 main(
   float _215 = _211 + _199;
   float _216 = _94 * _104.w;
   float _217 = _216 * _215;
-  float _220 = cbufGlobal_264 * _212;
-  float _221 = cbufGlobal_264 * _213;
-  float _222 = _214 * cbufGlobal_264;
+  float _220 = UIToComposition() * _212;
+  float _221 = UIToComposition() * _213;
+  float _222 = _214 * UIToComposition();
   SV_Target.x = _220;
   SV_Target.y = _221;
   SV_Target.z = _222;
   SV_Target.w = _217;
-  if (GhostIsUIOverrideActive()) {
-    SV_Target.rgb = GhostRenderUI(float3(_212, _213, _214), 1.f);
-  }
+  if (shader_injection.tone_map_type == 2.f) SV_Target.rgb = ComposePsychoVUI(SV_Target.rgb, 1.f);
   return SV_Target;
 }

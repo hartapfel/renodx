@@ -1,4 +1,4 @@
-#include "../ui.hlsli"
+#include "../display.hlsli"
 
 Texture2D<float4> t1 : register(t1);
 
@@ -191,15 +191,13 @@ float4 main(
   float _172 = _170 * _168;
   float _173 = _170 * _169;
   float _174 = _170 * _27;
-  float _177 = _171 * cb12_008w;
-  float _178 = _172 * cb12_008w;
-  float _179 = _173 * cb12_008w;
+  float _177 = _171 * UIToComposition();
+  float _178 = _172 * UIToComposition();
+  float _179 = _173 * UIToComposition();
   SV_Target.x = _177;
   SV_Target.y = _178;
   SV_Target.z = _179;
   SV_Target.w = _174;
-  if (GhostIsUIOverrideActive()) {
-    SV_Target.rgb = GhostRenderUI(float3(_171, _172, _173), _174);
-  }
+  if (shader_injection.tone_map_type == 2.f) SV_Target.rgb = ComposePsychoVUI(SV_Target.rgb, _174);
   return SV_Target;
 }

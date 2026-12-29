@@ -1,6 +1,4 @@
-#include "../ui.hlsli"
-
-Texture2D<float4> t2 : register(t2);
+#include "../display.hlsli"
 
 Texture2D<float4> t5 : register(t5);
 
@@ -48,47 +46,42 @@ float4 main(
   linear float2 TEXCOORD_1 : TEXCOORD1
 ) : SV_Target {
   float4 SV_Target = 0;
-  float4 _17 = t5.Sample(s0, float2(TEXCOORD_1.x, TEXCOORD_1.y));
-  float4 _20 = t6.Sample(s0, float2(TEXCOORD_1.x, TEXCOORD_1.y));
-  float _23 = _17.x * 1.16412353515625f;
-  float _24 = _20.y * 1.595794677734375f;
-  float _25 = _20.y * 0.8134765625f;
-  float _26 = _20.x * 0.391448974609375f;
-  float _27 = _20.x * 2.017822265625f;
-  float _28 = _23 + -0.8706550598144531f;
-  float _29 = _28 + _24;
-  float _30 = _23 + 0.5297050476074219f;
+  float4 _16 = t5.Sample(s0, float2(TEXCOORD_1.x, TEXCOORD_1.y));
+  float4 _19 = t6.Sample(s0, float2(TEXCOORD_1.x, TEXCOORD_1.y));
+  float _22 = _16.x * 1.16412353515625f;
+  float _23 = _19.y * 1.595794677734375f;
+  float _24 = _19.y * 0.8134765625f;
+  float _25 = _19.x * 0.391448974609375f;
+  float _26 = _19.x * 2.017822265625f;
+  float _27 = _22 + -0.8706550598144531f;
+  float _28 = _27 + _23;
+  float _29 = _22 + 0.5297050476074219f;
+  float _30 = _29 - _24;
   float _31 = _30 - _25;
-  float _32 = _31 - _26;
-  float _33 = _23 + -1.0816688537597656f;
-  float _34 = _33 + _27;
-  float4 _38 = t2.Sample(s0, float2(TEXCOORD_1.x, TEXCOORD_1.y));
-  float _40 = min(1.0f, _38.x);
-  float _41 = _29 * TEXCOORD.x;
-  float _42 = _32 * TEXCOORD.y;
-  float _43 = _34 * TEXCOORD.z;
-  float _44 = cb12_011z * TEXCOORD.w;
-  float _45 = _44 * _40;
-  float _46 = dot(float3(_41, _42, _43), float3(0.2125999927520752f, 0.7152000069618225f, 0.0722000002861023f));
-  float _49 = _46 - _41;
-  float _50 = _46 - _42;
-  float _51 = _46 - _43;
-  float _52 = cbufGlobal_288 * _49;
-  float _53 = cbufGlobal_288 * _50;
-  float _54 = cbufGlobal_288 * _51;
-  float _55 = _52 + _41;
-  float _56 = _53 + _42;
-  float _57 = _54 + _43;
-  float _60 = cb12_008w * _45;
-  float _61 = _60 * _55;
-  float _62 = _60 * _56;
-  float _63 = _60 * _57;
-  SV_Target.x = _61;
-  SV_Target.y = _62;
-  SV_Target.z = _63;
-  SV_Target.w = _45;
-  if (GhostIsUIOverrideActive()) {
-    SV_Target.rgb = GhostRenderUI(float3(_55, _56, _57) * _45, _45);
-  }
+  float _32 = _22 + -1.0816688537597656f;
+  float _33 = _32 + _26;
+  float _36 = _28 * TEXCOORD.x;
+  float _37 = _31 * TEXCOORD.y;
+  float _38 = _33 * TEXCOORD.z;
+  float _39 = cb12_011z * TEXCOORD.w;
+  float _40 = dot(float3(_36, _37, _38), float3(0.2125999927520752f, 0.7152000069618225f, 0.0722000002861023f));
+  float _43 = _40 - _36;
+  float _44 = _40 - _37;
+  float _45 = _40 - _38;
+  float _46 = _43 * cbufGlobal_288;
+  float _47 = _44 * cbufGlobal_288;
+  float _48 = _45 * cbufGlobal_288;
+  float _49 = _46 + _36;
+  float _50 = _47 + _37;
+  float _51 = _48 + _38;
+  float _54 = UIToComposition() * _39;
+  float _55 = _54 * _49;
+  float _56 = _54 * _50;
+  float _57 = _54 * _51;
+  SV_Target.x = _55;
+  SV_Target.y = _56;
+  SV_Target.z = _57;
+  SV_Target.w = _39;
+  if (shader_injection.tone_map_type == 2.f) SV_Target.rgb = ComposePsychoVUI(SV_Target.rgb, _39);
   return SV_Target;
 }

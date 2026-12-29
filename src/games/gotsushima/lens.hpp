@@ -5,6 +5,7 @@
 #pragma once
 
 #include <array>
+#include <atomic>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -18,6 +19,13 @@
 namespace gotsushima::lens {
 
 inline ShaderInjectData* settings = nullptr;
+inline std::atomic_bool hdr_output = false;
+
+inline bool EffectsActive() {
+  // on_draw runs before the shader replacement's HDR check.
+  return hdr_output.load() && settings->tone_map_type == 2.f
+         && (settings->sharpening > 0.f || settings->film_grain > 0.f || settings->chromatic_aberration > 0.f);
+}
 
 // RenderPass restores fixed-function state and descriptor tables. D3D12 also
 // needs its root constants and root descriptors replayed after a different
@@ -27,9 +35,9 @@ struct RootDescriptorDeleter {
     renodx::utils::descriptor::DestroyDescriptorTableUpdates(value, 1);
   }
 };
-struct __declspec(uuid("21a1eefc-9d82-48eb-a515-c3a723790d94")) CommandData {
-  // Output encoding can create a separate branch; it does not modify the gamma scene
-  // later used for HUD composition. Continue only within this recording.
+struct __declspec(uuid("cf367ca4-8767-4b78-a326-561913f6cffb")) CommandData {
+  // Frame generation can encode the scene on a separate branch before
+  // HUD composition. Continue on the original recording for HUD draws.
   uint64_t effects_scene = 0;
   bool effects_pending = false;
   bool output_started = false;
@@ -52,7 +60,7 @@ struct Target {
   reshade::api::resource copy = {};
   renodx::utils::render::RenderPass pass;
 };
-struct __declspec(uuid("278e677b-eb36-4d2c-8543-721872723be5")) DeviceData {
+struct __declspec(uuid("fd4eaacd-387c-4b39-9c33-c76dcbcc3936")) DeviceData {
   std::recursive_mutex mutex;
   std::map<uint64_t, std::unique_ptr<Target>> targets;
   uint32_t width = 0;
@@ -104,10 +112,34 @@ inline void OnResetCommandList(reshade::api::command_list* cmd_list) {
     data->SetLayout({});
   }
 }
+// Replay the game's root values after the private graphics pass.
+inline void RestoreGraphicsState(reshade::api::command_list* cmd_list,
+    renodx::utils::state::CommandListState saved, const CommandData& roots,
+    const reshade::api::pipeline& graphics_pipeline) {
+  using namespace reshade::api;
+  // Restore the actual cloned root signatures used by mods::shader, not the
+  // original signatures observed in API events. Switching to the latter would
+  // invalidate the game's root values before its HUD draw.
+  saved.graphics_pipeline_layout = ReplacementLayout(saved.graphics_pipeline_layout);
+  saved.compute_pipeline_layout = ReplacementLayout(saved.compute_pipeline_layout);
+  saved.Apply(cmd_list);
+  cmd_list->bind_pipeline(pipeline_stage::all_graphics, graphics_pipeline);
+  const auto layout = ReplacementLayout(roots.layout);
+  for (const auto& [param, table] : roots.tables) {
+    if (table.handle != 0) cmd_list->bind_descriptor_tables(shader_stage::all_graphics, layout, param, 1, &table);
+  }
+  for (const auto& [param, values] : roots.constants) {
+    cmd_list->push_constants(shader_stage::all_graphics, layout, param, 0, static_cast<uint32_t>(values.size()), values.data());
+  }
+  for (const auto& [param, update] : roots.descriptors) {
+    if (update && update->descriptors) cmd_list->push_descriptors(shader_stage::all_graphics, layout, param, *update);
+  }
+}
+
 inline void OnPushConstants(reshade::api::command_list* cmd_list, reshade::api::shader_stage stages,
                             reshade::api::pipeline_layout layout, uint32_t param,
                             uint32_t first, uint32_t count, const void* values) {
-  if ((stages & reshade::api::shader_stage::all_graphics) == reshade::api::shader_stage(0)) return;
+  if (!EffectsActive() || (stages & reshade::api::shader_stage::all_graphics) == reshade::api::shader_stage(0)) return;
   auto* data = cmd_list->get_private_data<CommandData>();
   if (data == nullptr) return;
   data->SetLayout(layout);
@@ -118,7 +150,7 @@ inline void OnPushConstants(reshade::api::command_list* cmd_list, reshade::api::
 inline void OnPushDescriptors(reshade::api::command_list* cmd_list, reshade::api::shader_stage stages,
                               reshade::api::pipeline_layout layout, uint32_t param,
                               const reshade::api::descriptor_table_update& update) {
-  if ((stages & reshade::api::shader_stage::all_graphics) == reshade::api::shader_stage(0)) return;
+  if (!EffectsActive() || (stages & reshade::api::shader_stage::all_graphics) == reshade::api::shader_stage(0)) return;
   auto* data = cmd_list->get_private_data<CommandData>();
   if (data == nullptr) return;
   data->SetLayout(layout);
@@ -128,7 +160,7 @@ inline void OnPushDescriptors(reshade::api::command_list* cmd_list, reshade::api
 inline void OnBindDescriptorTables(reshade::api::command_list* cmd_list, reshade::api::shader_stage stages,
                                    reshade::api::pipeline_layout layout, uint32_t first,
                                    uint32_t count, const reshade::api::descriptor_table* tables) {
-  if ((stages & reshade::api::shader_stage::all_graphics) == reshade::api::shader_stage(0)) return;
+  if (!EffectsActive() || (stages & reshade::api::shader_stage::all_graphics) == reshade::api::shader_stage(0)) return;
   auto* data = cmd_list->get_private_data<CommandData>();
   if (data == nullptr) return;
   data->SetLayout(layout);
@@ -170,12 +202,6 @@ inline void OnInitSwapchain(reshade::api::swapchain* swapchain, bool) {
   data->scene_output_owner = nullptr;
   data->output_owner = nullptr;
 }
-inline bool EffectsActive() {
-  return settings->tone_map_type == 1.f
-         && (settings->sharpening > 0.f || settings->film_grain > 0.f
-             || (settings->chromatic_aberration_enabled != 0.f
-                 && settings->chromatic_aberration_intensity > 0.f));
-}
 inline bool OnScene(reshade::api::command_list* cmd_list) {
   if (auto* data = cmd_list->get_device()->get_private_data<DeviceData>()) {
     const std::lock_guard lock(data->mutex);
@@ -204,7 +230,7 @@ inline bool OnOutput(reshade::api::command_list* cmd_list) {
     const std::lock_guard lock(data->mutex);
     // DLSS FG can encode a scene-only branch before HUD composition, then
     // encodes the visible branch afterward. The first encode must not consume
-    // the untouched gamma scene's effects. The HUD continuation is local to
+    // the untouched composition target's effects. The HUD continuation is local to
     // this recording; one extra scene-only output can cross command lists.
     // A new scene invalidates both forms of continuation.
     const bool initial_output = data->scene_output_owner != nullptr;
@@ -240,7 +266,7 @@ inline bool OnOutput(reshade::api::command_list* cmd_list) {
 inline bool InjectOutput(reshade::api::command_list* cmd_list) {
   auto* command = cmd_list->get_private_data<CommandData>();
   auto* shader_state = renodx::utils::shader::GetCurrentState(cmd_list);
-  if (command == nullptr || shader_state == nullptr) return true;
+  if (command == nullptr || shader_state == nullptr || command->output_fallback == 0.f) return true;
   auto* pixel = renodx::utils::shader::GetCurrentPixelState(shader_state);
   if (pixel == nullptr || pixel->pipeline_details == nullptr) return true;
   auto* details = pixel->pipeline_details;
@@ -260,6 +286,7 @@ inline bool InjectOutput(reshade::api::command_list* cmd_list) {
 }
 
 inline bool BeforeHUD(reshade::api::command_list* cmd_list) {
+  if (!EffectsActive()) return true;
   using namespace reshade::api;
   auto* device = cmd_list->get_device();
   auto* data = device->get_private_data<DeviceData>();
@@ -272,18 +299,15 @@ inline bool BeforeHUD(reshade::api::command_list* cmd_list) {
   const bool pending = roots->effects_pending && roots->effects_scene == data->effects_scene;
   const bool continued_output = pending && roots->output_started;
   if ((!pending && data->scene_output_owner == nullptr && data->output_owner == nullptr)
-      || state->render_targets.size() != 1 || roots->layout.handle == 0) return true;
+      || state->render_targets.size() != 1) return true;
   const auto target_resource = device->get_resource_from_view(state->render_targets[0]);
   if (target_resource.handle == 0) return true;
   const auto desc = device->get_resource_desc(target_resource);
   // The live capture's post-upscale HUD composition target. Offscreen UI
   // textures rendered before the scene, smaller layers and final output are excluded.
-  const bool expected_format = settings->sdr_output != 0.f
-                                   ? desc.texture.format == format::r8g8b8a8_unorm
-                                   : desc.texture.format == format::r10g10b10a2_unorm;
   if (desc.type != resource_type::texture_2d || desc.texture.width != data->width
-      || desc.texture.height != data->height || !expected_format
-      || desc.texture.samples != 1 || desc.texture.levels != 1 || desc.texture.depth_or_layers != 1) return true;
+      || desc.texture.height != data->height
+      || desc.texture.format != format::r10g10b10a2_unorm || desc.texture.samples != 1 || desc.texture.levels != 1 || desc.texture.depth_or_layers != 1) return true;
   // The map draws UI tiles directly into the pre-upscale scene target. There
   // is no clean post-upscale scene to process in that branch: exclude it from
   // both the in-place pass and all output fallbacks. Gameplay HUD uses a separate
@@ -302,11 +326,10 @@ inline bool BeforeHUD(reshade::api::command_list* cmd_list) {
   // A full-resolution HUD draw means a later output can no longer assume its
   // input is scene-only, even if that HUD was recorded on a different list.
   data->scene_output_owner = nullptr;
-  if (pending || data->output_owner != nullptr) ++data->effects_scene;
+  ++data->effects_scene;
   data->output_owner = nullptr;
-  if (!pending) return true;
+  if (!pending || roots->layout.handle == 0) return true;
   roots->effects_pending = false;
-  if (!EffectsActive()) return true;
 
   auto& target = data->targets[target_resource.handle];
   if (!target) {
@@ -346,23 +369,7 @@ inline bool BeforeHUD(reshade::api::command_list* cmd_list) {
       reinterpret_cast<const float*>(settings), sizeof(*settings) / sizeof(float));
   const bool rendered = target->pass.Render(cmd_list);
 
-  // Restore the actual cloned root signatures used by mods::shader, not the
-  // original signatures observed in API events. Switching to the latter would
-  // invalidate the game's root values before its HUD draw.
-  saved.graphics_pipeline_layout = ReplacementLayout(saved.graphics_pipeline_layout);
-  saved.compute_pipeline_layout = ReplacementLayout(saved.compute_pipeline_layout);
-  saved.Apply(cmd_list);
-  cmd_list->bind_pipeline(pipeline_stage::all_graphics, graphics_pipeline);
-  const auto layout = ReplacementLayout(roots->layout);
-  for (const auto& [param, table] : roots->tables) {
-    if (table.handle != 0) cmd_list->bind_descriptor_tables(shader_stage::all_graphics, layout, param, 1, &table);
-  }
-  for (const auto& [param, values] : roots->constants) {
-    cmd_list->push_constants(shader_stage::all_graphics, layout, param, 0, static_cast<uint32_t>(values.size()), values.data());
-  }
-  for (const auto& [param, update] : roots->descriptors) {
-    if (update && update->descriptors) cmd_list->push_descriptors(shader_stage::all_graphics, layout, param, *update);
-  }
+  RestoreGraphicsState(cmd_list, std::move(saved), *roots, graphics_pipeline);
   if (rendered && continued_output && !data->logged_continuation) {
     reshade::log::message(reshade::log::level::info, "[Ghost Effects] Pre-HUD effects continued after the frame-generation output branch.");
     data->logged_continuation = true;
