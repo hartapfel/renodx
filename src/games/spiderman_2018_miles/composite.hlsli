@@ -52,7 +52,7 @@ float NativeSharpening(uint2 pixel, uint lane) {
 #endif
 float3 SampleScene(uint2 pixel, uint lane, float2 uv) {
   float gain = 1.f;
-  if (shader_injection.sharpening_type != 0.f) {
+  if (CUSTOM_SHARPENING_TYPE != 0.f) {
     gain = LiliumSharpeningGain(uv);
   }
 #if SHARPEN
@@ -64,17 +64,17 @@ float3 SampleScene(uint2 pixel, uint lane, float2 uv) {
 #if CHROM_AB
   float2 radius = (2.f * uv - 1.f) * float2(1.f, g_TM.m_InvAspectRatio);
   float amount = saturate(g_TM.m_ChromAbRadScale * dot(radius, radius) - g_TM.m_ChromAbRadBias);
-  if (amount * shader_injection.chromatic_aberration > 0.f) {
-    float2 shift = radius * (amount * g_TM.m_ChromAbUvScale * shader_injection.chromatic_aberration);
+  if (amount * CUSTOM_CHROMATIC_ABERRATION > 0.f) {
+    float2 shift = radius * (amount * g_TM.m_ChromAbUvScale * CUSTOM_CHROMATIC_ABERRATION);
     float3 separated;
     separated.r = chromatic_map.SampleLevel(g_LinearClampSampler, uv, 0).r;
     separated.g = chromatic_map.SampleLevel(g_LinearClampSampler, uv - 0.5f * shift, 0).g;
     separated.b = chromatic_map.SampleLevel(g_LinearClampSampler, uv - shift, 0).b;
-    scene = lerp(scene, separated, saturate(amount * 1.6666f) * min(shader_injection.chromatic_aberration, 1.f));
+    scene = lerp(scene, separated, saturate(amount * 1.6666f) * min(CUSTOM_CHROMATIC_ABERRATION, 1.f));
   }
 #endif
 #if BLOOM
-  scene += shader_injection.bloom * bloom_map.SampleLevel(g_LinearClampSampler, uv, 0);
+  scene += CUSTOM_BLOOM * bloom_map.SampleLevel(g_LinearClampSampler, uv, 0);
 #endif
   return scene;
 }
@@ -126,9 +126,9 @@ void main(uint3 thread : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
   float2 pos = (2.f * uv - g_TM.m_VignetteOffset) * float2(g_TM.m_VignetteHorzScale, g_TM.m_VignetteVertScale);
   float r = max(0.f, length(pos) - g_TM.m_VignetteCenterClear);
   float vignette = rcp(1.f + r * r);
-  scene *= saturate(1.f - (1.f - vignette * vignette) * shader_injection.vignette);
+  scene *= saturate(1.f - (1.f - vignette * vignette) * CUSTOM_VIGNETTE);
 #if FILM_GRAIN
-  if (shader_injection.film_grain_type == 0.f) {
+  if (CUSTOM_FILM_GRAIN_TYPE == 0.f) {
     float phase = g_TM.m_GrainRandom * 2.f - 0.5f;
     float angle = g_TM.m_GrainRandom * 6.2831853f;
     float2 p = uv * float2(1.f, g_TM.m_InvAspectRatio) - phase;
@@ -138,11 +138,11 @@ void main(uint3 thread : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
   }
 #endif
   float3 nits = SceneNits(scene * (g_TM.m_AcesMiddleGray * adapted_luminance[1]));
-  if (shader_injection.film_grain_type != 0.f && shader_injection.film_grain > 0.f) {
-    float3 hash = renodx::random::Hash33(float3(pixel, shader_injection.random_seed * 8192.f));
-    nits = renodx::effects::ApplyFilmGrain(nits, hash.xy, hash.z, shader_injection.film_grain * 0.03f, shader_injection.diffuse_white_nits);
+  if (CUSTOM_FILM_GRAIN_TYPE != 0.f && CUSTOM_FILM_GRAIN_STRENGTH > 0.f) {
+    float3 hash = renodx::random::Hash33(float3(pixel, CUSTOM_RANDOM * 8192.f));
+    nits = renodx::effects::ApplyFilmGrain(nits, hash.xy, hash.z, CUSTOM_FILM_GRAIN_STRENGTH * 0.03f, RENODX_DIFFUSE_WHITE_NITS);
   }
-  float3 code = renodx::color::gamma::EncodeSafe(nits / shader_injection.graphics_white_nits, HUD_GAMMA);
+  float3 code = renodx::color::gamma::EncodeSafe(nits / RENODX_GRAPHICS_WHITE_NITS, HUD_GAMMA);
   float3 composite = mask * (code * (1.f - overlay.a) + overlay.rgb);
   if (g_TM.m_ColorFilterStrength != 0.f) {
     // Native accessibility filter uses the composited pixel to select one color for both outputs.
@@ -152,9 +152,9 @@ void main(uint3 thread : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
     composite = lerp(composite, filter, g_TM.m_ColorFilterStrength);
   }
   const bool for_fsr = g_TM.m_HdrGamma == 0.f && g_TM.m_WriteHudless != 0.f;
-  output_image[pixel] = float4(EncodeSceneOutput(renodx::color::gamma::DecodeSafe(composite, HUD_GAMMA) * shader_injection.graphics_white_nits, for_fsr), 1.f);
+  output_image[pixel] = float4(EncodeSceneOutput(renodx::color::gamma::DecodeSafe(composite, HUD_GAMMA) * RENODX_GRAPHICS_WHITE_NITS, for_fsr), 1.f);
   if (g_TM.m_WriteHudless != 0.f) {
-    hudless[pixel] = float4(EncodeSceneOutput(renodx::color::gamma::DecodeSafe(code, HUD_GAMMA) * shader_injection.graphics_white_nits, for_fsr), 1.f);
+    hudless[pixel] = float4(EncodeSceneOutput(renodx::color::gamma::DecodeSafe(code, HUD_GAMMA) * RENODX_GRAPHICS_WHITE_NITS, for_fsr), 1.f);
   }
 #endif
 }

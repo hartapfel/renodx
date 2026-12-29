@@ -1,7 +1,7 @@
 // Lilium's luminance RCAS, at the native radiance sharpening stage. Normalize
 // the exposed BT.709 neighborhood to 125 scene whites, as in Ghost of Tsushima.
 float LiliumSharpeningGain(float2 uv) {
-  if (shader_injection.sharpening <= 0.f) return 1.f;
+  if (CUSTOM_SHARPENING <= 0.f) return 1.f;
   const float3 weights = renodx::color::BT709_TO_XYZ_MAT[1] * (0.18f * g_TM.m_InvAdaptationLum / 125.f);
   const float center = dot(weights, g_TmRadianceMap.SampleLevel(g_LinearClampSampler, uv, 0));
   if (center <= 0.f) return 1.f;
@@ -17,7 +17,7 @@ float LiliumSharpeningGain(float2 uv) {
   const float limited_max = min(ring_max, 0.99f);
   const float hit_min = ring_min / (4.f * limited_max);
   const float hit_max = (1.f - limited_max) / (4.f * ring_min - 4.f);
-  float lobe = clamp(max(-hit_min, hit_max), -0.1875f, 0.f) * shader_injection.sharpening;
+  float lobe = clamp(max(-hit_min, hit_max), -0.1875f, 0.f) * CUSTOM_SHARPENING;
   const float sum = north + south + east + west;
   lobe *= 1.f - 0.5f * saturate(abs(0.25f * sum - center) / range);
   return clamp((sum * lobe + center) / ((4.f * lobe + 1.f) * center), 0.f, 4.f);

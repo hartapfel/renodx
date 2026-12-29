@@ -40,14 +40,14 @@ float3 ApplyDisplayLook(float3 code, float4 look) {
 
 float3 SceneNits(float3 scene) {
   renodx::color::grade::Config grade = renodx::color::grade::config::Create(
-      shader_injection.exposure, shader_injection.highlights, shader_injection.shadows,
-      shader_injection.contrast, shader_injection.flare, shader_injection.saturation,
-      shader_injection.blowout, 0.f, 0.f, 0.f, 1.f - shader_injection.highlight_saturation);
+      RENODX_TONE_MAP_EXPOSURE, RENODX_TONE_MAP_HIGHLIGHTS, RENODX_TONE_MAP_SHADOWS,
+      RENODX_TONE_MAP_CONTRAST, RENODX_TONE_MAP_FLARE, RENODX_TONE_MAP_SATURATION,
+      RENODX_TONE_MAP_BLOWOUT, 0.f, 0.f, 0.f, 1.f - RENODX_TONE_MAP_HIGHLIGHT_SATURATION);
   scene = renodx::color::grade::config::ApplyUserColorGrading(scene, grade);
   renodx::tonemap::Config aces = renodx::tonemap::config::Create(
-      renodx::tonemap::config::type::ACES, shader_injection.peak_white_nits,
-      shader_injection.diffuse_white_nits, shader_injection.gamma_correction);
-  aces.mid_gray_value = shader_injection.aces_mid_gray;
+      renodx::tonemap::config::type::ACES, RENODX_PEAK_WHITE_NITS,
+      RENODX_DIFFUSE_WHITE_NITS, RENODX_GAMMA_CORRECTION);
+  aces.mid_gray_value = TONE_MAP_ACES_MID_GRAY;
   float3 display = renodx::tonemap::config::ApplyACES(scene, aces);
 
   float3 code = renodx::color::srgb::Encode(max(0.f, display));
@@ -68,18 +68,18 @@ float3 SceneNits(float3 scene) {
   }
   code = ApplyDisplayLook(code, look);
   // Decode the display codes once using the selected EOTF.
-  float gamma = shader_injection.gamma_correction == 1.f ? 2.2f : 2.4f;
-  display = shader_injection.gamma_correction == 0.f
+  float gamma = RENODX_GAMMA_CORRECTION == 1.f ? 2.2f : 2.4f;
+  display = RENODX_GAMMA_CORRECTION == 0.f
                 ? renodx::color::srgb::DecodeSafe(code)
                 : renodx::color::gamma::DecodeSafe(code, gamma);
-  return display * shader_injection.diffuse_white_nits;
+  return display * RENODX_DIFFUSE_WHITE_NITS;
 }
 
 float3 EncodeSceneOutput(float3 bt709_nits, bool for_fsr) {
-  float3 bt2020_nits = clamp(mul(renodx::color::BT709_TO_BT2020_MAT, bt709_nits), 0.f, shader_injection.peak_white_nits);
+  float3 bt2020_nits = clamp(mul(renodx::color::BT709_TO_BT2020_MAT, bt709_nits), 0.f, RENODX_PEAK_WHITE_NITS);
   if (for_fsr) {
     // FSR interpolates a 10-bit code-value buffer and calls the UI merge on each output frame.
-    return renodx::color::gamma::Encode(bt2020_nits / shader_injection.peak_white_nits, HUD_GAMMA);
+    return renodx::color::gamma::Encode(bt2020_nits / RENODX_PEAK_WHITE_NITS, HUD_GAMMA);
   }
   return renodx::color::pq::Encode(bt2020_nits, 1.f);
 }
