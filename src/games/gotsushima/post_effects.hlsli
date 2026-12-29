@@ -14,8 +14,8 @@ float3 LoadSceneNits(Texture2D<float4> scene, int2 pixel, int2 last) {
 // 125 scene whites. Guard black and constant neighborhoods before division.
 float3 SharpenScene(Texture2D<float4> scene, int2 pixel, int2 last) {
   float3 center = LoadSceneNits(scene, pixel, last);
-  if (shader_injection.sharpening <= 0.f) return center;
-  float normalization = 125.f * min(shader_injection.diffuse_white_nits, shader_injection.peak_white_nits);
+  if (CUSTOM_SHARPENING <= 0.f) return center;
+  float normalization = 125.f * min(RENODX_DIFFUSE_WHITE_NITS, RENODX_PEAK_WHITE_NITS);
   float e = renodx::color::y::from::BT2020(center) / normalization;
   if (e <= 0.f) return center;
   float b = renodx::color::y::from::BT2020(LoadSceneNits(scene, pixel + int2(0, -1), last)) / normalization;
@@ -30,7 +30,7 @@ float3 SharpenScene(Texture2D<float4> scene, int2 pixel, int2 last) {
   float limited_max = min(ring_max, 0.99f);
   float hit_min = ring_min / (4.f * limited_max);
   float hit_max = (1.f - limited_max) / (4.f * ring_min - 4.f);
-  float lobe = clamp(max(-hit_min, hit_max), -0.1875f, 0.f) * shader_injection.sharpening;
+  float lobe = clamp(max(-hit_min, hit_max), -0.1875f, 0.f) * CUSTOM_SHARPENING;
   float sum = b + d + f + h;
   float noise = saturate(abs(0.25f * sum - e) / range);
   lobe *= 1.f - 0.5f * noise;
@@ -52,7 +52,7 @@ float3 SampleFringe(Texture2D<float4> scene, float2 position, int2 last) {
 
 float4 GhostApplyPostUpscaleEffects(Texture2D<float4> scene, uint2 pixel) {
   float4 original = scene.Load(int3(pixel, 0));
-  if (shader_injection.tone_map_type != 2.f) return original;
+  if (TONE_MAP_TYPE != TONE_MAP_TYPE_PSYCHOV) return original;
   uint width, height;
   scene.GetDimensions(width, height);
   int2 last = int2(width, height) - 1;
@@ -64,19 +64,19 @@ float4 GhostApplyPostUpscaleEffects(Texture2D<float4> scene, uint2 pixel) {
   // signed excursions when returning to the wide-gamut composition target.
   float2 screen = uv * 2.f - 1.f;
   float2 fringe = sign(screen) * saturate((abs(screen) - 0.7f) / 0.3f);
-  [branch] if (shader_injection.chromatic_aberration > 0.f && any(fringe != 0.f)) {
-    float2 offset = fringe * float2(width, height) * (0.5f * 0.01f * 0.007f * shader_injection.chromatic_aberration);
+  [branch] if (CUSTOM_CHROMATIC_ABERRATION > 0.f && any(fringe != 0.f)) {
+    float2 offset = fringe * float2(width, height) * (0.5f * 0.01f * 0.007f * CUSTOM_CHROMATIC_ABERRATION);
     float red = SampleFringe(scene, float2(pixel) - offset * 147.f, last).r;
     float green = SampleFringe(scene, float2(pixel) - offset * 85.f, last).g;
     float2 delta = float2(red, green) - renodx::color::bt709::from::BT2020(color).rg;
     color = max(0.f, color + renodx::color::bt2020::from::BT709(float3(delta, 0.f)));
-  } else if (shader_injection.sharpening <= 0.f && shader_injection.film_grain <= 0.f) {
+  } else if (CUSTOM_SHARPENING <= 0.f && CUSTOM_FILM_GRAIN_STRENGTH <= 0.f) {
     return original;
   }
-  if (shader_injection.film_grain > 0.f) {
+  if (CUSTOM_FILM_GRAIN_STRENGTH > 0.f) {
     color = renodx::effects::ApplyFilmGrain(
-        color, uv, shader_injection.random_seed, shader_injection.film_grain * 0.03f,
-        min(shader_injection.diffuse_white_nits, shader_injection.peak_white_nits),
+        color, uv, CUSTOM_RANDOM, CUSTOM_FILM_GRAIN_STRENGTH * 0.03f,
+        min(RENODX_DIFFUSE_WHITE_NITS, RENODX_PEAK_WHITE_NITS),
         false, renodx::color::BT2020_TO_XYZ_MAT);
   }
   return float4(EncodePsychoVComposition(color), original.a);

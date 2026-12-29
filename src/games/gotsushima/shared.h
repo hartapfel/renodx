@@ -39,6 +39,41 @@ static_assert(sizeof(ShaderInjectData) == 28 * sizeof(float));
 cbuffer shader_injection : register(b13, space50) {
   ShaderInjectData shader_injection : packoffset(c0);
 }
+
+#define RENODX_PEAK_WHITE_NITS     shader_injection.peak_white_nits
+#define RENODX_DIFFUSE_WHITE_NITS  shader_injection.diffuse_white_nits
+#define RENODX_GRAPHICS_WHITE_NITS shader_injection.graphics_white_nits
+
+#define RENODX_TONE_MAP_EXPOSURE             shader_injection.exposure
+#define RENODX_TONE_MAP_HIGHLIGHTS           shader_injection.highlights
+#define RENODX_TONE_MAP_CONTRAST_HIGHLIGHTS  shader_injection.highlight_contrast
+#define RENODX_TONE_MAP_SHADOWS              shader_injection.shadows
+#define RENODX_TONE_MAP_CONTRAST_SHADOWS     shader_injection.shadow_contrast
+#define RENODX_TONE_MAP_CONTRAST             shader_injection.contrast
+#define RENODX_TONE_MAP_SATURATION           shader_injection.saturation
+#define RENODX_TONE_MAP_HIGHLIGHT_SATURATION shader_injection.highlight_saturation
+#define RENODX_TONE_MAP_BLOWOUT              shader_injection.blowout
+#define RENODX_TONE_MAP_FLARE                shader_injection.flare
+#define CUSTOM_COLOR_FILTER                  shader_injection.color_filter
+
+#define TONE_MAP_TYPE                         shader_injection.tone_map_type
+#define TONE_MAP_TYPE_PSYCHOV                 2.f
+#define TONE_MAP_IS_PSYCHOV                   (TONE_MAP_TYPE == TONE_MAP_TYPE_PSYCHOV)
+#define RENODX_PSYCHOV_ADAPTATION_ANCHOR      shader_injection.psychov_adaptation_anchor
+#define RENODX_PSYCHOV_BACKGROUND_ANCHOR      shader_injection.psychov_background_anchor
+#define RENODX_PSYCHOV_CONE_RESPONSE_EXPONENT shader_injection.psychov_tone_slope
+#define RENODX_PSYCHOV_PURITY                 shader_injection.psychov_purity
+#define RENODX_PSYCHOV_COMPRESSION            shader_injection.psychov_compression
+#define RENODX_PSYCHOV_FIT_MODE               shader_injection.psychov_fit_mode
+#define RENODX_PSYCHOV_GAMUT_TARGET           shader_injection.psychov_gamut_target
+
+#define CUSTOM_BLOOM                        shader_injection.bloom_strength
+#define CUSTOM_FILM_GRAIN_STRENGTH          shader_injection.film_grain
+#define CUSTOM_SHARPENING                   shader_injection.sharpening
+#define CUSTOM_CHROMATIC_ABERRATION         shader_injection.chromatic_aberration
+#define CUSTOM_RANDOM                       shader_injection.random_seed
+#define CUSTOM_POST_EFFECTS_OUTPUT_FALLBACK shader_injection.post_effects_output_fallback
+
 #include "../../shaders/renodx.hlsl"
 #endif
 

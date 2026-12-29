@@ -59,20 +59,20 @@ float3 GradedPsychoVInput(float3 scene, SceneGrade grade, SamplerState lut_sampl
 // Control Resonant's anchored contrast, using PsychoV-35's own cone basis.
 // The separate curves flatten at the anchor and leave the opposite range alone.
 float3 ApplySplitContrast(float3 exposed_bt709) {
-  float3 anchor = renodx::tonemap::psychov::PSYCHO35_D65_WHITE_LMS * shader_injection.psychov_adaptation_anchor;
+  float3 anchor = renodx::tonemap::psychov::PSYCHO35_D65_WHITE_LMS * RENODX_PSYCHOV_ADAPTATION_ANCHOR;
   float3 cones = mul(renodx::tonemap::psychov::PSYCHO35_BT709_TO_LMS_MAT, exposed_bt709);
   float3 level = abs(cones) / anchor;
-  if (shader_injection.highlight_contrast != 1.f) {
+  if (RENODX_TONE_MAP_CONTRAST_HIGHLIGHTS != 1.f) {
     float3 distance = max(level - 1.f, 0.f);
     float3 squared = distance * distance;
     float3 flat = (1.f + squared) * exp2(-1.f / max(squared, 1e-12f));
-    level = min(level, 1.f) + distance * pow(1.f + flat, 0.5f * (shader_injection.highlight_contrast - 1.f));
+    level = min(level, 1.f) + distance * pow(1.f + flat, 0.5f * (RENODX_TONE_MAP_CONTRAST_HIGHLIGHTS - 1.f));
   }
-  if (shader_injection.shadow_contrast != 1.f) {
+  if (RENODX_TONE_MAP_CONTRAST_SHADOWS != 1.f) {
     float3 distance = saturate(1.f - level);
     float3 squared = distance * distance;
     float3 flat = squared * distance * exp2(1.f - 1.f / max(squared, 1e-12f));
-    level *= pow(1.f + flat, 1.f - shader_injection.shadow_contrast);
+    level *= pow(1.f + flat, 1.f - RENODX_TONE_MAP_CONTRAST_SHADOWS);
   }
   return mul(renodx::tonemap::psychov::PSYCHO35_LMS_TO_BT709_MAT, renodx::math::CopySign(level * anchor, cones));
 }
@@ -80,11 +80,11 @@ float3 ApplySplitContrast(float3 exposed_bt709) {
 float3 ToneMapPsychoV(float3 linear_bt709, float peak) {
   if (renodx::color::y::from::BT709(linear_bt709) <= 0.f) return 0.f;
   renodx::color::grade::Config controls = renodx::color::grade::config::Create(
-      1.f, 1.f, 1.f, 1.f, shader_injection.flare, shader_injection.saturation,
-      shader_injection.blowout, 0.f, 0.f, 0.f, 1.f - shader_injection.highlight_saturation);
+      1.f, 1.f, 1.f, 1.f, RENODX_TONE_MAP_FLARE, RENODX_TONE_MAP_SATURATION,
+      RENODX_TONE_MAP_BLOWOUT, 0.f, 0.f, 0.f, 1.f - RENODX_TONE_MAP_HIGHLIGHT_SATURATION);
   linear_bt709 = renodx::color::grade::config::ApplyUserColorGrading(linear_bt709, controls, false);
-  float exposure = shader_injection.exposure;
-  if (shader_injection.highlight_contrast != 1.f || shader_injection.shadow_contrast != 1.f) {
+  float exposure = RENODX_TONE_MAP_EXPOSURE;
+  if (RENODX_TONE_MAP_CONTRAST_HIGHLIGHTS != 1.f || RENODX_TONE_MAP_CONTRAST_SHADOWS != 1.f) {
     linear_bt709 = ApplySplitContrast(linear_bt709 * exposure);
     exposure = 1.f;
   }
@@ -102,41 +102,41 @@ float3 ToneMapPsychoV(float3 linear_bt709, float peak) {
   }
   // Map extended linear RGB directly. No SDR OETF or display gamma compensation.
   // Keep contrast positive because PsychoV divides purity by contrast.
-  int fit_mode = (int)shader_injection.psychov_fit_mode;
+  int fit_mode = (int)RENODX_PSYCHOV_FIT_MODE;
   return renodx::tonemap::psychov::psychotm_test35(
       linear_bt709, peak, exposure,
-      shader_injection.highlights, shader_injection.shadows, max(0.01f, shader_injection.contrast),
-      shader_injection.psychov_purity, 1.f, 100.f, 1.f, 1.f, 0,
-      shader_injection.psychov_tone_slope, shader_injection.psychov_adaptation_anchor.xxx,
-      shader_injection.psychov_background_anchor.xxx, 1.f, (int)shader_injection.psychov_gamut_target,
-      1.f, shader_injection.psychov_compression, renodx::tonemap::psychov::PSYCHO35_SOURCE_BOUNDARY_BT709,
+      RENODX_TONE_MAP_HIGHLIGHTS, RENODX_TONE_MAP_SHADOWS, max(0.01f, RENODX_TONE_MAP_CONTRAST),
+      RENODX_PSYCHOV_PURITY, 1.f, 100.f, 1.f, 1.f, 0,
+      RENODX_PSYCHOV_CONE_RESPONSE_EXPONENT, RENODX_PSYCHOV_ADAPTATION_ANCHOR.xxx,
+      RENODX_PSYCHOV_BACKGROUND_ANCHOR.xxx, 1.f, (int)RENODX_PSYCHOV_GAMUT_TARGET,
+      1.f, RENODX_PSYCHOV_COMPRESSION, renodx::tonemap::psychov::PSYCHO35_SOURCE_BOUNDARY_BT709,
       false, false, fit_mode, fit_mode == 3 ? 4.f : 0.f);
 }
 
 float3 RenderScene(float3 scene, float3 before_matrices, SceneGrade grade, SamplerState lut_sampler) {
-  float white = shader_injection.diffuse_white_nits;
-  float peak = shader_injection.peak_white_nits;
-  if (shader_injection.tone_map_type == 2.f) {
-    if (shader_injection.exposure <= 0.f) return 0.f;
+  float white = RENODX_DIFFUSE_WHITE_NITS;
+  float peak = RENODX_PEAK_WHITE_NITS;
+  if (TONE_MAP_IS_PSYCHOV) {
+    if (RENODX_TONE_MAP_EXPOSURE <= 0.f) return 0.f;
     white = min(white, peak);
     float relative_peak = peak / white;
     float3 mapped = ToneMapPsychoV(GradedPsychoVInput(scene, grade, lut_sampler), relative_peak);
     [branch]
-    if (shader_injection.color_filter < 1.f) {
+    if (CUSTOM_COLOR_FILTER < 1.f) {
       // Retain lighting and user grading on both paths. Only Ghost's two
       // matrices and blended LUTs are absent from the reference color.
       float3 reference = ToneMapPsychoV(before_matrices, relative_peak);
       float y = clamp(renodx::color::y::from::BT709(mapped), 0.f, relative_peak);
       float reference_y = renodx::color::y::from::BT709(reference);
       reference = reference_y > 1e-6f ? reference * (y / reference_y) : y.xxx;
-      float3 chroma = lerp(reference, mapped, saturate(shader_injection.color_filter)) - y;
+      float3 chroma = lerp(reference, mapped, saturate(CUSTOM_COLOR_FILTER)) - y;
 
       // Matching the graded luminance can push a channel outside the target.
       // Limit chroma along its ray at fixed Y, keeping signed BT.709 intact.
       float3 target_chroma = chroma;
-      if (shader_injection.psychov_gamut_target == renodx::tonemap::psychov::PSYCHO35_TARGET_DISPLAY_P3) {
+      if (RENODX_PSYCHOV_GAMUT_TARGET == renodx::tonemap::psychov::PSYCHO35_TARGET_DISPLAY_P3) {
         target_chroma = mul(renodx::color::BT709_TO_DISPLAYP3_MAT, chroma);
-      } else if (shader_injection.psychov_gamut_target == 1.f) {
+      } else if (RENODX_PSYCHOV_GAMUT_TARGET == 1.f) {
         target_chroma = mul(renodx::color::BT709_TO_BT2020_MAT, chroma);
       }
       float3 limits = renodx::math::DivideSafe(select(target_chroma > 0.f, relative_peak - y, -y), target_chroma, 1.f.xxx);

@@ -118,7 +118,7 @@ OutputSignature main(
   int4 _171 = asint(t1_space1.Load4(RootSrtCbv_000));
   Texture2D<float4> _174 = ResourceDescriptorHeap[(uint)(_171.x)];
   float4 _176 = _174.Sample(s12, float2(_169, _170));
-  bool psychov = shader_injection.tone_map_type == 2.f;
+  bool psychov = TONE_MAP_IS_PSYCHOV;
   float3 scene_rgb = psychov ? _176.rgb : max(0.f, _176.rgb);
   float _180 = scene_rgb.r;
   float _181 = scene_rgb.g;

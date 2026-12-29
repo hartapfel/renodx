@@ -22,7 +22,7 @@ float3 NativeDisplay(float3 code, bool already_bt2020 = false) {
 }
 
 float TransportScale() {
-  return max(1.f, shader_injection.peak_white_nits / 1000.f);
+  return max(1.f, RENODX_PEAK_WHITE_NITS / 1000.f);
 }
 
 // Invert the native PQ approximation in its square-root domain. The exact
@@ -53,7 +53,7 @@ float3 NativeCompositionCode(float3 linear_rgb) {
 }
 
 float UIToComposition() {
-  float white = min(shader_injection.graphics_white_nits, shader_injection.peak_white_nits) / TransportScale();
+  float white = min(RENODX_GRAPHICS_WHITE_NITS, RENODX_PEAK_WHITE_NITS) / TransportScale();
   if (white == 203.f) return 0.516561159f;
   return NativeCompositionCode(NitsToNativeLinear(white.xxx)).x;
 }
@@ -62,7 +62,7 @@ float UIToComposition() {
 // Keep BT.2020 primaries here: the UNORM target cannot store signed BT.709.
 float3 EncodePsychoVComposition(float3 bt2020_nits) {
   float3 nits = max(0.f, bt2020_nits);
-  float peak = shader_injection.peak_white_nits;
+  float peak = RENODX_PEAK_WHITE_NITS;
   nits *= peak / max(peak, renodx::math::Max(nits));
   return NativeCompositionCode(NitsToNativeLinear(nits / TransportScale()));
 }

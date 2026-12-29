@@ -177,8 +177,8 @@ void main(
     // Apply a common gain to packed Y/Cg/Co after Ghost's bloom limiter
     // and before the blur pyramid. Lens flares use a separate pass.
     float3 bloom = float3(_178, _184, _180);
-    if (shader_injection.peak_white_nits > 0.f && shader_injection.tone_map_type == 2.f) {
-      bloom *= shader_injection.bloom_strength;
+    if (RENODX_PEAK_WHITE_NITS > 0.f && TONE_MAP_IS_PSYCHOV) {
+      bloom *= CUSTOM_BLOOM;
     }
     _188[int2(_40, _41)] = bloom;
   }

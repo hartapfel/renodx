@@ -178,6 +178,6 @@ float4 main(
   SV_Target.y = _149;
   SV_Target.z = _150;
   SV_Target.w = _146;
-  if (shader_injection.tone_map_type == 2.f) SV_Target.rgb = ComposePsychoVUI(SV_Target.rgb, _146);
+  if (TONE_MAP_IS_PSYCHOV) SV_Target.rgb = ComposePsychoVUI(SV_Target.rgb, _146);
   return SV_Target;
 }

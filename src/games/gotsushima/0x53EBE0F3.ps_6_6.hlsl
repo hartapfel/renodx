@@ -10,7 +10,7 @@ float4 main(noperspective float4 position : SV_Position, float2 uv : TEXCOORD0) 
   // With no HUD draw (including the frame-generation scene-only output),
   // reproduce the pre-HUD pass and its UNORM10 store exactly once.
   float3 code;
-  [branch] if (shader_injection.post_effects_output_fallback != 0.f) {
+  [branch] if (CUSTOM_POST_EFFECTS_OUTPUT_FALLBACK != 0.f) {
     uint width, height;
     composed.GetDimensions(width, height);
     uint2 pixel = min(uint2(saturate(uv) * float2(width, height)), uint2(width, height) - 1u);
@@ -18,8 +18,8 @@ float4 main(noperspective float4 position : SV_Position, float2 uv : TEXCOORD0) 
   } else {
     code = composed.Sample(composition_sampler, uv).rgb;
   }
-  float peak = shader_injection.peak_white_nits;
-  float3 pq = NativeDisplay(code, shader_injection.tone_map_type == 2.f);
+  float peak = RENODX_PEAK_WHITE_NITS;
+  float3 pq = NativeDisplay(code, TONE_MAP_IS_PSYCHOV);
   if (TransportScale() != 1.f || renodx::math::Max(pq) > renodx::color::pq::Encode(peak, 1.f)) {
     float3 nits = renodx::color::pq::Decode(pq, 1.f) * TransportScale();
     nits *= min(1.f, peak / max(renodx::math::Max(nits), 1e-6f));
