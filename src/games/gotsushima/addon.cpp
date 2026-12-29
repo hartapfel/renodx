@@ -39,13 +39,12 @@ bool ReplaceHDR(reshade::api::command_list*) { return hdr_output.load() && HasHD
 
 bool ReplaceHUD(reshade::api::command_list* cmd_list) {
   if (!ReplaceHDR(cmd_list)) return false;
-  const auto* state = renodx::utils::shader::GetCurrentPixelState(
-      renodx::utils::shader::GetCurrentState(cmd_list));
-  if (state->pipeline_details == nullptr) return false;
+  const auto* info = renodx::utils::state::GetBoundPipelineInfo(cmd_list, reshade::api::pipeline_stage::pixel_shader);
+  if (info == nullptr) return false;
 
-  for (const auto& subobject : state->pipeline_details->subobjects) {
+  for (const auto& subobject : info->details.subobjects) {
     if (subobject.type != reshade::api::pipeline_subobject_type::blend_state
-        || subobject.count == 0u) continue;
+        || subobject.count == 0u || subobject.data == nullptr) continue;
     const auto& blend = *static_cast<const reshade::api::blend_desc*>(subobject.data);
     // The same HUD shader can draw colors or multiply the destination.
     // Multipliers must retain their native identity of 1; treating them as
@@ -82,6 +81,7 @@ renodx::utils::settings::Settings settings = {
         .min = 48.f,
         .max = 10000.f,
         .is_enabled = &HasHDRControls,
+        .parse = [](float value) { return std::isfinite(value) ? value : 1000.f; },
     },
     new renodx::utils::settings::Setting{
         .key = "ToneMapGameNits",
@@ -454,16 +454,26 @@ void OnInitSwapchain(reshade::api::swapchain* swapchain, bool) {
   const bool hdr = device->get_resource_desc(swapchain->get_back_buffer(0)).texture.format
                    == reshade::api::format::r10g10b10a2_unorm;
   hdr_output.store(hdr);
-  static bool initialized_peak = false;
-  if (!hdr || initialized_peak) return;
+  if (!hdr) return;
   auto peak = renodx::utils::swapchain::GetPeakNits(swapchain);
   if (!peak.has_value() || !std::isfinite(*peak) || *peak <= 0.f) return;
   auto* setting = renodx::utils::settings::FindSetting("ToneMapPeakNits");
-  const bool using_default = setting->GetValue() == setting->default_value;
+  if (setting == nullptr) return;
+
+  // Refresh Reset on each HDR display change. A saved 1,000 nits is a
+  // deliberate override even when it equals the initial fallback.
+  const auto preset = renodx::utils::settings::GetCurrentPresetName();
+  float saved_peak = 0.f;
+  const bool has_override = !preset.empty()
+                            && reshade::get_config_value(nullptr, preset.c_str(), setting->key.c_str(), saved_peak)
+                            && std::isfinite(saved_peak);
+  const bool use_detected_peak = !preset.empty() && !has_override
+                                 && (setting->GetValue() == setting->default_value || !std::isfinite(setting->GetValue()));
   setting->default_value = std::clamp(peak.value(), setting->min, setting->max);
   setting->can_reset = true;
-  if (using_default) setting->Set(setting->default_value)->Write();
-  initialized_peak = true;
+  if (use_detected_peak) {
+    setting->Set(setting->default_value)->Write();
+  }
 }
 
 }  // namespace
@@ -515,9 +525,7 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID) {
         case 0xED8DF7B9:
         case 0x55D0270F:
         case 0xD75731AE:  // Standalone RCAS
-          shader.on_replace = [](reshade::api::command_list*) {
-            return hdr_output.load() && IsPsychoV35() && shader_injection.sharpening > 0.f;
-          };
+          shader.on_replace = &lens::BypassSharpening;
           shader.on_inject = [](reshade::api::command_list*) { return false; };
           break;
         default:
@@ -526,6 +534,9 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID) {
           break;
       }
     }
+    // Observe the map artwork draw without replacing its code or bindings.
+    constexpr uint32_t kMapArtwork = 0x50B1BF00u;
+    shaders.emplace(kMapArtwork, renodx::mods::shader::CreateCallbackShader(kMapArtwork, {}, &lens::OnMapArtwork));
     reshade::register_event<reshade::addon_event::init_swapchain>(&OnInitSwapchain);
   } else if (reason == DLL_PROCESS_DETACH) {
     reshade::unregister_event<reshade::addon_event::init_swapchain>(&OnInitSwapchain);

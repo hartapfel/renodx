@@ -11,7 +11,6 @@
 #include <mutex>
 #include <vector>
 
-#include "../../utils/descriptor.hpp"
 #include "../../utils/render.hpp"
 #include "../../utils/state.hpp"
 #include "./shared.h"
@@ -27,14 +26,8 @@ inline bool EffectsActive() {
          && (settings->sharpening > 0.f || settings->film_grain > 0.f || settings->chromatic_aberration > 0.f);
 }
 
-// RenderPass restores fixed-function state and descriptor tables. D3D12 also
-// needs its root constants and root descriptors replayed after a different
-// graphics root signature. Keep these local to this injected game pass.
-struct RootDescriptorDeleter {
-  void operator()(reshade::api::descriptor_table_update* value) const {
-    renodx::utils::descriptor::DestroyDescriptorTableUpdates(value, 1);
-  }
-};
+// The snapshot API cannot remap original root signatures to RenoDX's
+// clones. Keep the graphics root values for replay against the clone.
 struct __declspec(uuid("cf367ca4-8767-4b78-a326-561913f6cffb")) CommandData {
   // Frame generation can encode the scene on a separate branch before
   // HUD composition. Continue on the original recording for HUD draws.
@@ -42,16 +35,17 @@ struct __declspec(uuid("cf367ca4-8767-4b78-a326-561913f6cffb")) CommandData {
   bool effects_pending = false;
   bool output_started = false;
   float output_fallback = 0.f;
+  bool native_sharpening = false;
   reshade::api::pipeline_layout layout = {};
   std::map<uint32_t, std::vector<uint32_t>> constants;
-  std::map<uint32_t, std::unique_ptr<reshade::api::descriptor_table_update, RootDescriptorDeleter>> descriptors;
-  std::map<uint32_t, reshade::api::descriptor_table> tables;
+  std::vector<renodx::utils::state::PushedDescriptorUpdate> descriptors;
+  renodx::utils::FlaggedArray<reshade::api::descriptor_table, renodx::utils::state::D3D12_ROOT_PARAMETER_COUNT> tables;
 
   void SetLayout(reshade::api::pipeline_layout next) {
     if (layout == next) return;
     layout = next;
     constants.clear();
-    descriptors.clear();
+    for (auto& update : descriptors) update.count = 0u;
     tables.clear();
   }
 };
@@ -59,6 +53,7 @@ struct __declspec(uuid("cf367ca4-8767-4b78-a326-561913f6cffb")) CommandData {
 struct Target {
   reshade::api::resource copy = {};
   renodx::utils::render::RenderPass pass;
+  ShaderInjectData pass_settings = {};
 };
 struct __declspec(uuid("fd4eaacd-387c-4b39-9c33-c76dcbcc3936")) DeviceData {
   std::recursive_mutex mutex;
@@ -73,10 +68,16 @@ struct __declspec(uuid("fd4eaacd-387c-4b39-9c33-c76dcbcc3936")) DeviceData {
   // One additional scene-only output branch may be recorded on another list when
   // DLSS FG is active and the HUD is hidden. Never use this token for HUD draws.
   reshade::api::command_list* output_owner = nullptr;
+  // A failed pass cannot restore the native dispatch retroactively. Keep
+  // native RCAS on the next attempt, including both FG output branches.
+  bool pre_hud_failed = false;
+  bool native_sharpening = false;
   bool logged = false;
   bool logged_fallback = false;
   bool logged_continuation = false;
   bool logged_output_continuation = false;
+  bool map_pending = false;
+  bool logged_map = false;
   bool logged_early_ui = false;
   bool warned = false;
 };
@@ -125,14 +126,20 @@ inline void RestoreGraphicsState(reshade::api::command_list* cmd_list,
   saved.Apply(cmd_list);
   cmd_list->bind_pipeline(pipeline_stage::all_graphics, graphics_pipeline);
   const auto layout = ReplacementLayout(roots.layout);
-  for (const auto& [param, table] : roots.tables) {
-    if (table.handle != 0) cmd_list->bind_descriptor_tables(shader_stage::all_graphics, layout, param, 1, &table);
+  for (const auto& [param, table] : roots.tables.entries()) {
+    if (table.handle != 0) cmd_list->bind_descriptor_tables(shader_stage::all_graphics, layout, static_cast<uint32_t>(param), 1, &table);
   }
   for (const auto& [param, values] : roots.constants) {
     cmd_list->push_constants(shader_stage::all_graphics, layout, param, 0, static_cast<uint32_t>(values.size()), values.data());
   }
-  for (const auto& [param, update] : roots.descriptors) {
-    if (update && update->descriptors) cmd_list->push_descriptors(shader_stage::all_graphics, layout, param, *update);
+  for (const auto& update : roots.descriptors) {
+    if (update.count == 0u) continue;
+    renodx::utils::state::ReplayPushDescriptors(cmd_list, shader_stage::all_graphics, layout, update.layout_param,
+                                              {.binding = update.binding,
+                                               .array_offset = update.array_offset,
+                                               .count = update.count,
+                                               .type = update.type,
+                                               .descriptors = update.descriptor_data.Data()});
   }
 }
 
@@ -154,8 +161,11 @@ inline void OnPushDescriptors(reshade::api::command_list* cmd_list, reshade::api
   auto* data = cmd_list->get_private_data<CommandData>();
   if (data == nullptr) return;
   data->SetLayout(layout);
-  // D3D12 root descriptors contain one descriptor, with no array offset.
-  data->descriptors[param].reset(renodx::utils::descriptor::CloneDescriptorTableUpdates(&update, 1));
+  // Retain typed storage across draws, root signature changes and list resets.
+  // ReShade owns the event payload and can reuse it immediately on return.
+  if (update.count == 0u || update.descriptors == nullptr || param >= renodx::utils::state::D3D12_ROOT_PARAMETER_COUNT) return;
+  if (data->descriptors.size() <= param) data->descriptors.resize(param + 1u);
+  data->descriptors[param].Store(param, update);
 }
 inline void OnBindDescriptorTables(reshade::api::command_list* cmd_list, reshade::api::shader_stage stages,
                                    reshade::api::pipeline_layout layout, uint32_t first,
@@ -164,7 +174,8 @@ inline void OnBindDescriptorTables(reshade::api::command_list* cmd_list, reshade
   auto* data = cmd_list->get_private_data<CommandData>();
   if (data == nullptr) return;
   data->SetLayout(layout);
-  for (uint32_t i = 0; i < count; ++i) data->tables[first + i] = tables[i];
+  constexpr auto kMaxParams = renodx::utils::state::D3D12_ROOT_PARAMETER_COUNT;
+  if (first < kMaxParams && count <= kMaxParams - first && tables != nullptr) data->tables.setRange(first, {tables, count});
 }
 
 inline void OnInitDevice(reshade::api::device* device) {
@@ -197,30 +208,60 @@ inline void OnInitSwapchain(reshade::api::swapchain* swapchain, bool) {
   const std::lock_guard lock(data->mutex);
   data->width = desc.texture.width;
   data->height = desc.texture.height;
+  data->map_pending = false;
+  data->pre_hud_failed = false;
+  data->native_sharpening = false;
   ++data->effects_scene;
   data->scene_target = {};
   data->scene_output_owner = nullptr;
   data->output_owner = nullptr;
 }
+// Reconstruction can move the map to a different texture before its
+// labels are drawn. Mark the next scene even across command lists.
+inline bool OnMapArtwork(reshade::api::command_list* cmd_list) {
+  if (auto* data = cmd_list->get_device()->get_private_data<DeviceData>()) {
+    const std::lock_guard lock(data->mutex);
+    data->map_pending = true;
+  }
+  return false;  // on_replace: keep the original map draw.
+}
+
 inline bool OnScene(reshade::api::command_list* cmd_list) {
   if (auto* data = cmd_list->get_device()->get_private_data<DeviceData>()) {
     const std::lock_guard lock(data->mutex);
     ++data->effects_scene;
-    data->scene_target = {};
-    if (auto* state = renodx::utils::state::GetCurrentState(cmd_list);
-        state != nullptr && state->render_targets.size() == 1) {
-      data->scene_target = cmd_list->get_device()->get_resource_from_view(state->render_targets[0]);
+    const bool active = EffectsActive() && !data->map_pending;
+    if (data->map_pending && !data->logged_map) {
+      reshade::log::message(reshade::log::level::info, "[Ghost Effects] Map artwork excluded before reconstruction and HUD composition.");
+      data->logged_map = true;
     }
-    data->scene_output_owner = EffectsActive() ? cmd_list : nullptr;
+    data->map_pending = false;
+    data->native_sharpening = false;
+    data->scene_target = {};
+    if (active) {
+      // TAA also binds an auxiliary luma target. The scene is always RTV 0.
+      const auto scene = renodx::utils::state::GetRenderTarget(cmd_list, 0u);
+      if (scene.handle != 0u) data->scene_target = cmd_list->get_device()->get_resource_from_view(scene);
+    }
+    data->scene_output_owner = active ? cmd_list : nullptr;
     data->output_owner = nullptr;
     if (auto* command = cmd_list->get_private_data<CommandData>()) {
       command->effects_scene = data->effects_scene;
-      command->effects_pending = EffectsActive();
+      command->effects_pending = active;
       command->output_started = false;
       command->output_fallback = 0.f;
     }
   }
   return true;
+}
+inline bool BypassSharpening(reshade::api::command_list* cmd_list) {
+  if (!EffectsActive() || settings->sharpening <= 0.f) return false;
+  auto* data = cmd_list->get_device()->get_private_data<DeviceData>();
+  if (data == nullptr) return false;
+  const std::lock_guard lock(data->mutex);
+  if (data->scene_output_owner == nullptr && data->output_owner == nullptr) return false;
+  if (data->pre_hud_failed) data->native_sharpening = true;
+  return !data->native_sharpening;
 }
 inline bool OnOutput(reshade::api::command_list* cmd_list) {
   auto* command = cmd_list->get_private_data<CommandData>();
@@ -237,15 +278,16 @@ inline bool OnOutput(reshade::api::command_list* cmd_list) {
     const bool continued_output = data->output_owner != nullptr;
     const bool local_pending = command->effects_pending
                                && command->effects_scene == data->effects_scene;
-    const bool pending = initial_output || continued_output || local_pending;
+    // Local ownership survives both encodes for a later HUD draw. It must
+    // never authorize a third encode on the original recording.
+    const bool pending = initial_output || continued_output;
     command->output_fallback = pending && EffectsActive() ? 1.f : 0.f;
+    command->native_sharpening = data->native_sharpening;
+    if (command->output_fallback != 0.f) data->pre_hud_failed = false;
     data->scene_output_owner = nullptr;
     // The first encode reserves one more output for this scene. Consuming that
     // reservation must not renew it, even if the outputs use different lists.
-    data->output_owner = !continued_output
-                                 && (initial_output || (local_pending && !command->output_started))
-                                 && command->output_fallback != 0.f
-                             ? cmd_list : nullptr;
+    data->output_owner = initial_output && command->output_fallback != 0.f ? cmd_list : nullptr;
     if (continued_output && command->output_fallback != 0.f && !data->logged_output_continuation) {
       reshade::log::message(reshade::log::level::info, "[Ghost Effects] Second scene-only output received effects with no HUD composition.");
       data->logged_output_continuation = true;
@@ -253,7 +295,7 @@ inline bool OnOutput(reshade::api::command_list* cmd_list) {
     command->effects_scene = data->effects_scene;
     // Consuming the cross-list output reservation does not grant permission
     // to modify a later HUD target on that otherwise unrelated recording.
-    command->effects_pending = local_pending && command->output_fallback != 0.f;
+    command->effects_pending = local_pending;
     command->output_started = true;
     if (command->output_fallback != 0.f && !data->logged_fallback) {
       reshade::log::message(reshade::log::level::info, "[Ghost Effects] Scene-only output effects active after upscaling, before display encoding (HUD hidden / frame-generation branch).");
@@ -265,23 +307,22 @@ inline bool OnOutput(reshade::api::command_list* cmd_list) {
 
 inline bool InjectOutput(reshade::api::command_list* cmd_list) {
   auto* command = cmd_list->get_private_data<CommandData>();
-  auto* shader_state = renodx::utils::shader::GetCurrentState(cmd_list);
-  if (command == nullptr || shader_state == nullptr || command->output_fallback == 0.f) return true;
-  auto* pixel = renodx::utils::shader::GetCurrentPixelState(shader_state);
-  if (pixel == nullptr || pixel->pipeline_details == nullptr) return true;
-  auto* details = pixel->pipeline_details;
-  renodx::utils::shader::BuildReplacementPipeline(pixel->pipeline);
-  if (details->injection_layout == 0u || details->injection_index == -1) return true;
+  if (command == nullptr || command->output_fallback == 0.f) return true;
+  const auto* info = renodx::utils::state::GetBoundPipelineInfo(cmd_list, reshade::api::pipeline_stage::pixel_shader);
+  if (info == nullptr || !renodx::utils::shader::BuildReplacementPipeline(info->pipeline)) return true;
+  const auto& details = info->details;
+  if (details.injection_layout.handle == 0u || details.injection_index < 0) return true;
 
   // The shared user settings are read by all recording threads. Never put a
   // per-draw decision there: another output/scene callback can overwrite it
   // before mods::shader uploads the constants. Upload a local snapshot instead.
   ShaderInjectData output_settings = *settings;
+  if (command->native_sharpening) output_settings.sharpening = 0.f;
   output_settings.post_effects_output_fallback = command->output_fallback;
   renodx::utils::constants::PushShaderInjections(
-      cmd_list, details->injection_layout, static_cast<uint32_t>(details->injection_index), false,
+      cmd_list, details.injection_layout, static_cast<uint32_t>(details.injection_index), false,
       {reinterpret_cast<float*>(&output_settings), sizeof(output_settings) / sizeof(float)},
-      details->injection_constant_buffer_offset);
+      details.injection_constant_buffer_offset);
   return false;  // This draw's constants are already uploaded.
 }
 
@@ -291,27 +332,19 @@ inline bool BeforeHUD(reshade::api::command_list* cmd_list) {
   auto* device = cmd_list->get_device();
   auto* data = device->get_private_data<DeviceData>();
   auto* roots = cmd_list->get_private_data<CommandData>();
-  auto* state = renodx::utils::state::GetCurrentState(cmd_list);
-  if (data == nullptr || roots == nullptr || state == nullptr || device->get_api() != device_api::d3d12) return true;
+  if (data == nullptr || roots == nullptr || device->get_api() != device_api::d3d12) return true;
   const std::lock_guard lock(data->mutex);
   // A same-size map layer on another recording is not necessarily the scene.
   // Only the list that recorded it (or its own output branch) may inject before HUD.
   const bool pending = roots->effects_pending && roots->effects_scene == data->effects_scene;
   const bool continued_output = pending && roots->output_started;
-  if ((!pending && data->scene_output_owner == nullptr && data->output_owner == nullptr)
-      || state->render_targets.size() != 1) return true;
-  const auto target_resource = device->get_resource_from_view(state->render_targets[0]);
+  if (!pending && data->scene_output_owner == nullptr && data->output_owner == nullptr) return true;
+  const auto targets = renodx::utils::state::GetRenderTargets(cmd_list);
+  if (targets.size() != 1u || targets.front().handle == 0u) return true;
+  const auto target_resource = device->get_resource_from_view(targets.front());
   if (target_resource.handle == 0) return true;
-  const auto desc = device->get_resource_desc(target_resource);
-  // The live capture's post-upscale HUD composition target. Offscreen UI
-  // textures rendered before the scene, smaller layers and final output are excluded.
-  if (desc.type != resource_type::texture_2d || desc.texture.width != data->width
-      || desc.texture.height != data->height
-      || desc.texture.format != format::r10g10b10a2_unorm || desc.texture.samples != 1 || desc.texture.levels != 1 || desc.texture.depth_or_layers != 1) return true;
-  // The map draws UI tiles directly into the pre-upscale scene target. There
-  // is no clean post-upscale scene to process in that branch: exclude it from
-  // both the in-place pass and all output fallbacks. Gameplay HUD uses a separate
-  // composition target in the captured FG-on/off paths.
+  // FSR can draw map tiles into the lower-resolution scene itself. Check
+  // its identity before filtering for a full-resolution HUD target.
   if (target_resource == data->scene_target) {
     data->scene_output_owner = nullptr;
     data->output_owner = nullptr;
@@ -323,14 +356,28 @@ inline bool BeforeHUD(reshade::api::command_list* cmd_list) {
     }
     return true;
   }
+  const auto desc = device->get_resource_desc(target_resource);
+  // The live capture's post-upscale HUD composition target. Offscreen UI
+  // textures rendered before the scene, smaller layers and final output are excluded.
+  if (desc.type != resource_type::texture_2d || desc.texture.width != data->width
+      || desc.texture.height != data->height
+      || desc.texture.format != format::r10g10b10a2_unorm || desc.texture.samples != 1 || desc.texture.levels != 1 || desc.texture.depth_or_layers != 1) return true;
   // A full-resolution HUD draw means a later output can no longer assume its
   // input is scene-only, even if that HUD was recorded on a different list.
   data->scene_output_owner = nullptr;
   ++data->effects_scene;
   data->output_owner = nullptr;
-  if (!pending || roots->layout.handle == 0) return true;
+  data->pre_hud_failed = true;
+  if (!pending) return true;
   roots->effects_pending = false;
+  if (roots->layout.handle == 0) return true;
 
+  // Only materialize the remappable state for the single eligible HUD draw.
+  const auto graphics_pipeline = renodx::utils::state::GetBoundShaderPipeline(cmd_list, pipeline_stage::pixel_shader);
+  if (graphics_pipeline.handle == 0u) return true;
+  auto* state = renodx::utils::state::GetCurrentState(cmd_list);
+  if (state == nullptr) return true;
+  auto saved = *state;
   auto& target = data->targets[target_resource.handle];
   if (!target) {
     target = std::make_unique<Target>();
@@ -356,18 +403,18 @@ inline bool BeforeHUD(reshade::api::command_list* cmd_list) {
     target->pass.use_render_pass = false;
     target->pass.revert_state_after_render = false;
   }
-  auto saved = *state;
-  const auto graphics_pipeline = renodx::utils::shader::GetCurrentPixelState(
-      renodx::utils::shader::GetCurrentState(cmd_list))->pipeline;
   const std::array resources = {target_resource, target->copy};
   const std::array before = {resource_usage::render_target, resource_usage::shader_resource};
   const std::array copying = {resource_usage::copy_source, resource_usage::copy_dest};
   cmd_list->barrier(2, resources.data(), before.data(), copying.data());
   cmd_list->copy_resource(target_resource, target->copy);
   cmd_list->barrier(2, resources.data(), copying.data(), before.data());
+  target->pass_settings = *settings;
+  if (data->native_sharpening) target->pass_settings.sharpening = 0.f;
   target->pass.push_constants[{13, 50}] = std::span<const float>(
-      reinterpret_cast<const float*>(settings), sizeof(*settings) / sizeof(float));
+      reinterpret_cast<const float*>(&target->pass_settings), sizeof(ShaderInjectData) / sizeof(float));
   const bool rendered = target->pass.Render(cmd_list);
+  data->pre_hud_failed = !rendered;
 
   RestoreGraphicsState(cmd_list, std::move(saved), *roots, graphics_pipeline);
   if (rendered && continued_output && !data->logged_continuation) {

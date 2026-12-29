@@ -196,13 +196,13 @@ float4 main(
   float _175 = _173 * _171;
   float _176 = _173 * _172;
   float _177 = _173 * _55;
-  float _180 = _174 * UIToComposition();
-  float _181 = _175 * UIToComposition();
-  float _182 = _176 * UIToComposition();
+  float _180 = _174 * NATIVE_UI_WHITE;
+  float _181 = _175 * NATIVE_UI_WHITE;
+  float _182 = _176 * NATIVE_UI_WHITE;
   SV_Target.x = _180;
   SV_Target.y = _181;
   SV_Target.z = _182;
   SV_Target.w = _177;
-  if (TONE_MAP_IS_PSYCHOV) SV_Target.rgb = ComposePsychoVUI(SV_Target.rgb, _177);
+  SV_Target.rgb = ComposeUI(SV_Target.rgb, _177);
   return SV_Target;
 }

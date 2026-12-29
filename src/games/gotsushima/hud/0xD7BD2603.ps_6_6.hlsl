@@ -74,7 +74,7 @@ float4 main(
   float _49 = _46 + _36;
   float _50 = _47 + _37;
   float _51 = _48 + _38;
-  float _54 = UIToComposition() * _39;
+  float _54 = NATIVE_UI_WHITE * _39;
   float _55 = _54 * _49;
   float _56 = _54 * _50;
   float _57 = _54 * _51;
@@ -82,6 +82,6 @@ float4 main(
   SV_Target.y = _56;
   SV_Target.z = _57;
   SV_Target.w = _39;
-  if (TONE_MAP_IS_PSYCHOV) SV_Target.rgb = ComposePsychoVUI(SV_Target.rgb, _39);
+  SV_Target.rgb = ComposeUI(SV_Target.rgb, _39);
   return SV_Target;
 }

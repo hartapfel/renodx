@@ -52,11 +52,8 @@ float3 NativeCompositionCode(float3 linear_rgb) {
                       + t * (-167567.237f + t * 273437.066f))))));
 }
 
-float UIToComposition() {
-  float white = min(RENODX_GRAPHICS_WHITE_NITS, RENODX_PEAK_WHITE_NITS) / TransportScale();
-  if (white == 203.f) return 0.516561159f;
-  return NativeCompositionCode(NitsToNativeLinear(white.xxx)).x;
-}
+// Ghost's unmodified composition code for opaque white at 203 nits.
+static const float NATIVE_UI_WHITE = 0.516561159f;
 
 // Undo Ghost's display fit on the mapped scene so it cancels after HUD blending.
 // Keep BT.2020 primaries here: the UNORM target cannot store signed BT.709.
@@ -67,12 +64,22 @@ float3 EncodePsychoVComposition(float3 bt2020_nits) {
   return NativeCompositionCode(NitsToNativeLinear(nits / TransportScale()));
 }
 
-float3 ComposePsychoVUI(float3 native_code, float coverage) {
-  if (coverage <= 0.f) return 0.f;
-  // Keep Ghost's blend values for grayscale, including translucent black.
-  // Colored UI only needs a change of primaries, before premultiplication.
-  if (all(native_code == native_code.xxx)) return native_code;
-  float3 linear_rgb = NativeLinear(saturate(native_code / coverage));
-  return NativeCompositionCode(mul(renodx::color::BT709_TO_BT2020_MAT, linear_rgb)) * coverage;
+// Coverage is 1 for straight RGB. Unpremultiply before changing brightness
+// or primaries and restore the original coverage in Ghost's blend space.
+float3 ComposeUI(float3 native_code, float coverage) {
+  float white = min(RENODX_GRAPHICS_WHITE_NITS, RENODX_PEAK_WHITE_NITS) / TransportScale();
+  if (white == 203.f && !TONE_MAP_IS_PSYCHOV) return native_code;
+  if (coverage <= 0.f || all(native_code == 0.f)) return 0.f;
+  if (white == 203.f && all(native_code == native_code.xxx)) return native_code;
+
+  float3 linear_rgb = mul(renodx::color::BT709_TO_BT2020_MAT, NativeLinear(saturate(native_code / coverage)));
+  if (white != 203.f) {
+    // The fitted native transfer is nonlinear. Scale the full HUD ramp in
+    // display light, including the compensation for peaks above 1,000 nits.
+    float3 nits = renodx::color::pq::Decode(NativePQ(linear_rgb), 1.f);
+    linear_rgb = NitsToNativeLinear(nits * (white / 203.f));
+    if (!TONE_MAP_IS_PSYCHOV) linear_rgb = mul(renodx::color::BT2020_TO_BT709_MAT, linear_rgb);
+  }
+  return NativeCompositionCode(linear_rgb) * coverage;
 }
 #endif

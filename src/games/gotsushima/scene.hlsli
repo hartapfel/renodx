@@ -77,11 +77,8 @@ float3 ApplySplitContrast(float3 exposed_bt709) {
   return mul(renodx::tonemap::psychov::PSYCHO35_LMS_TO_BT709_MAT, renodx::math::CopySign(level * anchor, cones));
 }
 
-float3 ToneMapPsychoV(float3 linear_bt709, float peak) {
+float3 ToneMapPsychoV(float3 linear_bt709, float peak, renodx::color::grade::Config controls) {
   if (renodx::color::y::from::BT709(linear_bt709) <= 0.f) return 0.f;
-  renodx::color::grade::Config controls = renodx::color::grade::config::Create(
-      1.f, 1.f, 1.f, 1.f, RENODX_TONE_MAP_FLARE, RENODX_TONE_MAP_SATURATION,
-      RENODX_TONE_MAP_BLOWOUT, 0.f, 0.f, 0.f, 1.f - RENODX_TONE_MAP_HIGHLIGHT_SATURATION);
   linear_bt709 = renodx::color::grade::config::ApplyUserColorGrading(linear_bt709, controls, false);
   float exposure = RENODX_TONE_MAP_EXPOSURE;
   if (RENODX_TONE_MAP_CONTRAST_HIGHLIGHTS != 1.f || RENODX_TONE_MAP_CONTRAST_SHADOWS != 1.f) {
@@ -100,12 +97,23 @@ float3 ToneMapPsychoV(float3 linear_bt709, float peak) {
       linear_bt709 = lerp(y.xxx, linear_bt709, (y / (y - minimum)) * 0.99999f);
     }
   }
+  if (RENODX_TONE_MAP_HIGHLIGHTS != 1.f || RENODX_TONE_MAP_SHADOWS != 1.f) {
+    // A common exposure adjustment preserves chromaticity before the cone response.
+    // d²/(d + 2) has zero slope at the anchor and slope below one elsewhere,
+    // so even the strongest compression retains at least 1/4 stop per stop.
+    float3 lms = mul(renodx::tonemap::psychov::PSYCHO35_BT709_TO_LMS_MAT, linear_bt709);
+    float yf = dot(renodx::tonemap::psychov::PSYCHO35_YF_WEIGHTS, lms) * exposure;
+    float anchor = renodx::tonemap::psychov::PSYCHO35_D65_WHITE_YF * RENODX_PSYCHOV_ADAPTATION_ANCHOR;
+    float stops = log2(max(yf / anchor, 1e-20f));
+    float amount = stops > 0.f ? RENODX_TONE_MAP_HIGHLIGHTS : RENODX_TONE_MAP_SHADOWS;
+    exposure *= exp2(0.75f * (amount - 1.f) * stops * stops / (abs(stops) + 2.f));
+  }
   // Map extended linear RGB directly. No SDR OETF or display gamma compensation.
   // Keep contrast positive because PsychoV divides purity by contrast.
   int fit_mode = (int)RENODX_PSYCHOV_FIT_MODE;
   return renodx::tonemap::psychov::psychotm_test35(
       linear_bt709, peak, exposure,
-      RENODX_TONE_MAP_HIGHLIGHTS, RENODX_TONE_MAP_SHADOWS, max(0.01f, RENODX_TONE_MAP_CONTRAST),
+      1.f, 1.f, max(0.01f, RENODX_TONE_MAP_CONTRAST),
       RENODX_PSYCHOV_PURITY, 1.f, 100.f, 1.f, 1.f, 0,
       RENODX_PSYCHOV_CONE_RESPONSE_EXPONENT, RENODX_PSYCHOV_ADAPTATION_ANCHOR.xxx,
       RENODX_PSYCHOV_BACKGROUND_ANCHOR.xxx, 1.f, (int)RENODX_PSYCHOV_GAMUT_TARGET,
@@ -120,13 +128,18 @@ float3 RenderScene(float3 scene, float3 before_matrices, SceneGrade grade, Sampl
     if (RENODX_TONE_MAP_EXPOSURE <= 0.f) return 0.f;
     white = min(white, peak);
     float relative_peak = peak / white;
-    float3 mapped = ToneMapPsychoV(GradedPsychoVInput(scene, grade, lut_sampler), relative_peak);
+    renodx::color::grade::Config controls = renodx::color::grade::config::Create(
+        1.f, 1.f, 1.f, 1.f, RENODX_TONE_MAP_FLARE, RENODX_TONE_MAP_SATURATION,
+        RENODX_TONE_MAP_BLOWOUT, 0.f, 0.f, 0.f, 1.f - RENODX_TONE_MAP_HIGHLIGHT_SATURATION);
+    float3 mapped = ToneMapPsychoV(GradedPsychoVInput(scene, grade, lut_sampler), relative_peak, controls);
+    // At zero purity both paths are neutral, so matching graded luminance
+    // leaves no reference chroma to blend.
     [branch]
-    if (CUSTOM_COLOR_FILTER < 1.f) {
+    if (CUSTOM_COLOR_FILTER < 1.f && RENODX_PSYCHOV_PURITY > 0.f) {
       // Retain lighting and user grading on both paths. Only Ghost's two
       // matrices and blended LUTs are absent from the reference color.
-      float3 reference = ToneMapPsychoV(before_matrices, relative_peak);
       float y = clamp(renodx::color::y::from::BT709(mapped), 0.f, relative_peak);
+      float3 reference = ToneMapPsychoV(before_matrices, relative_peak, controls);
       float reference_y = renodx::color::y::from::BT709(reference);
       reference = reference_y > 1e-6f ? reference * (y / reference_y) : y.xxx;
       float3 chroma = lerp(reference, mapped, saturate(CUSTOM_COLOR_FILTER)) - y;

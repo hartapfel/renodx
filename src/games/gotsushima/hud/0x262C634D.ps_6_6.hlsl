@@ -230,9 +230,9 @@ float4 main(
   float _234 = _230 + _218;
   float _235 = _113 * _123.w;
   float _236 = _235 * _234;
-  float _239 = UIToComposition() * _231;
-  float _240 = UIToComposition() * _232;
-  float _241 = _233 * UIToComposition();
+  float _239 = NATIVE_UI_WHITE * _231;
+  float _240 = NATIVE_UI_WHITE * _232;
+  float _241 = _233 * NATIVE_UI_WHITE;
   float _242 = _30.x * TEXCOORD_3.x;
   float _243 = mad(_30.y, TEXCOORD_3.y, _242);
   float _244 = mad(_30.z, TEXCOORD_3.z, _243);
@@ -251,6 +251,6 @@ float4 main(
   SV_Target.y = _240;
   SV_Target.z = _241;
   SV_Target.w = _255;
-  if (TONE_MAP_IS_PSYCHOV) SV_Target.rgb = ComposePsychoVUI(SV_Target.rgb, 1.f);
+  SV_Target.rgb = ComposeUI(SV_Target.rgb, 1.f);
   return SV_Target;
 }
