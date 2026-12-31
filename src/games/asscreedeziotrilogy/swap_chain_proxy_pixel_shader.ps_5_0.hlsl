@@ -9,9 +9,8 @@ float4 main(float4 position : SV_POSITION, float2 uv : TEXCOORD0) : SV_TARGET {
   float4 color = t0.Sample(s0, uv);
   // FP16 composition removed the original SDR backbuffer's implicit clamp.
   // Vanilla restores it after bloom/effects/UI, before HDR10 transport.
-  if (CUSTOM_INJECTION_VERSION == 30.f && RENODX_TONE_MAP_TYPE == 0.f) color.rgb = saturate(color.rgb);
-  if (CUSTOM_INJECTION_VERSION == 30.f && RENODX_TONE_MAP_TYPE == 1.f
-      && RENODX_DIFFUSE_WHITE_NITS > 0.f && RENODX_PEAK_WHITE_NITS > 0.f) {
+  if (CUSTOM_INJECTION_VALID && RENODX_TONE_MAP_TYPE == 0.f) color.rgb = saturate(color.rgb);
+  if (TONE_MAP_IS_PSYCHOV) {
     float3 target = renodx::color::bt2020::from::BT709(
         renodx::draw::DecodeColor(color.rgb, RENODX_SWAP_CHAIN_DECODING));
     // FP16 rounding of signed BT.709 can put a BT.2020 boundary color just

@@ -3,6 +3,11 @@
 Native DX9 HDR mod for **Assassin's Creed II, Brotherhood and Revelations**.
 Revelations coverage is experimental. Build target: `asscreedeziotrilogy`.
 
+**Before launching, disable Ubisoft Connect's in-game overlay and fully restart
+Ubisoft Connect.** Its DX9 hooks conflict with this addon and can crash the game
+at startup. Disabling the overlay resolved the reported Brotherhood crashes
+with every ReShade version the user tested.
+
 The game renders through native DX9. RenoDX's device proxy shares its FP16
 backbuffer with a separate DX11 swapchain for RGB10A2 HDR10/PQ presentation.
 Scene tone mapping runs in the native SM3 scene/LUT shader. The addon-owned DX11
@@ -19,37 +24,42 @@ tested, but increased 4K handoff time and was reverted.
 
 ## Implemented
 
-- Native addon/settings/shader/swapchain lifecycle with the AC2/Brotherhood
-  control set: Vanilla/PsychoV-30, detected peak brightness, game/UI brightness,
-  hue shift, color grading, PsychoV parameters, Reset All and Preset Off.
-- The HDR LUT bridge uses sRGB input/output and keeps the decoded result in
-  linear light for PsychoV and the LUT-calibrated gray anchor.
-- HUD colors still receive the gamma-2.2 SDR EOTF before UI brightness scaling;
-  video AutoHDR uses the gamma-2.4 BT.1886 EOTF required by BT.2446A. Both
-  are separate from the removed PsychoV LUT emulation.
-- **Options → Recommended** applies the HDR-look contrast and grading values
-  while keeping the selected tone mapper, Game Brightness and UI Brightness.
-- Brotherhood alone shows **Effects → White Gradient Intensity** in both settings
-  modes. The default, **0**, bypasses the overlay; **100** restores its original
-  strength while retaining HDR range in PsychoV mode. Intermediate values blend
-  the scene with the effect. Reset All restores 0; Preset Off restores 100.
-- **Video → Video AutoHDR** defaults to **BT2446A** in all three games. It expands
-  prerendered SDR video to the selected Peak Brightness, with Game Brightness
-  controlling the curve. Off and Vanilla preserve the original shader colors;
-  Preset Off disables it and Reset All restores it. Video alpha is unchanged.
-- The same 112-byte injection layout as the existing mods. DX9 uses seven
+- **Tone Mapping** offers Vanilla and PsychoV-35. The HDR controls cover
+  detected peak brightness (48–10,000 nits), independent game and UI white
+  (48–500 nits), adaptation and background anchors, tone slope, highlight
+  compression, gamut fit and target.
+- **PsychoV-35** defaults to 0.18 for both anchors, Tone Slope 50,
+  Highlight Compression 5.00, Exact fit and Display P3. Smooth fit, BT.709
+  and BT.2020 are also available. The native 16³ LUT is sampled in sRGB.
+  A reversible shoulder preserves HDR headroom, and signed inputs retain
+  the grade's chroma direction.
+- **Color Grading** appears with PsychoV-35. The defaults are 55 for
+  Highlights and 48 for Shadows. Exposure starts at 1, Flare and Blowout
+  at 0, and Color Filter at 100% to retain the game's grade. The other controls
+  start at 50, including separate highlight and shadow contrast,
+  saturation, highlight saturation and color purity.
+- **Reset All** restores the active preset's defaults and the detected peak
+  when available. Existing presets keep their saved values until reset.
+- **Brotherhood → White Gradient Intensity** defaults to the original strength
+  of 100. A value of 0 bypasses the overlay.
+- **Video → Video AutoHDR** defaults to Off. BT2446A expands prerendered SDR
+  video with a gamma-2.4 reference. HUD colors use gamma 2.2. Both paths
+  account for source coverage when compensating for the display shoulder.
+- The 112-byte injection buffer retains the output bridge offsets. DX9 uses seven
   packed `float4` constants at `c50`–`c56`; the DX11 output shader uses `b13`.
   All nine original shaders were checked for conflicts with those registers.
-  `injection_version` is 30; Vanilla uses sRGB and PsychoV uses gamma 2.2.
-- Nine native pixel-shader replacements: the HDR LUT bridge/PsychoV-30, bloom
-  protection before downsampling, Eagle Vision composition, four HUD variants
+  The bridge marker stays at 30 for existing encoders. Vanilla uses sRGB
+  and PsychoV uses gamma 2.2 during composition.
+- Nine native pixel-shader replacements: the HDR LUT bridge/PsychoV-35, bloom
+  protection before downsampling, Eagle Vision composition, four HUD variants,
   Brotherhood's post-LUT white-gradient overlay, and shared video playback.
   Native DX9 blend-state checks preserve masks, multiplication, premultiplication
   and pre-LUT additive sun/flare draws. Bloom protection also stays on in Vanilla.
 - PsychoV keeps ordinary white at Game Brightness and rolls HDR highlights toward
-  Peak Brightness, including effects added after the LUT. Its working response
-  stays independent of Game Brightness to avoid brightness-setting reversals.
-  Vanilla restores the SDR range before the LUT and at presentation.
+  Peak Brightness. The observer uses the selected peak relative to game white.
+  Game and UI white are limited to peak brightness.
+  Vanilla restores the SDR range before the LUT and at presentation. Scene and
+  UI share a fixed 203-nit white in Vanilla, independent of saved HDR settings.
 - FP16 presentation cloning and candidate scene/bloom/postprocess/HUD upgrades
   from native `b8g8r8a8_unorm` / `b8g8r8x8_unorm` to `r16g16b16a16_float`.
   These match the current backbuffer's aspect ratio, with 0.1 tolerance for
@@ -97,6 +107,42 @@ Set DevKit's tools path to this repository's `bin` directory and live shader
 path to `src/games/asscreedeziotrilogy` using absolute local paths. Keep original
 shader dumps and temporary decompilations in the game's `renodx-dev/dump` folder;
 do not put `.cso` files in the mod source/live directory.
+
+### Home does not open the visible overlay on Proton
+
+On AC2 with ReShade 6.9.1, the DX9 host and DX11 HDR proxy can share the game
+window. [ReShade routes input to one runtime](https://github.com/crosire/reshade/blob/v6.9.1/source/windows/user32_input.cpp#L99-L119).
+If the log shows the DX9 runtime using `ReShade.ini` and the visible DX11
+runtime using `ReShade2.ini`, the hidden overlay may receive the input.
+
+Close the game and back up both files. Set `Disable=1` under `[GENERAL]` in
+the game's `ReShade.ini` only. Keep the DX11 runtime enabled in `ReShade2.ini`.
+Leave addon settings and `[renodx-dev]` in `ReShade.ini`. On relaunch, check
+that the log lists both addons and only the visible runtime. Press Home and
+test a slider. Remove the `Disable` entry if switching back to a single DX9
+swapchain without the HDR proxy.
+
+### Startup crash involving Ubisoft Connect's overlay
+
+If the game starts with ReShade alone but crashes with this addon, disable
+Ubisoft Connect's in-game overlay, fully exiting and reopening Ubisoft Connect,
+and launching again with the HDR addon still installed.
+
+A Brotherhood minidump inspected on 2026-09-22 shows the game calling ReShade's
+`Direct3DDevice9::GetDepthStencilSurface`. Releasing the temporary native surface
+enters `d3d9!CSurface::Release` and `CLockD3D`, then Ubisoft `overlay.dll`, which
+forwards the call into ReShade's `Direct3DDevice9::AddRef`. That function reads a
+null underlying-device pointer and faults. This identifies an overlay/device-hook
+conflict on the captured path. The user confirmed that disabling Ubisoft
+Connect's overlay lets the HDR addon start successfully with every ReShade
+version they tested. Do not infer the same cause from a generic access violation
+without its stack.
+
+The dump used ReShade 6.7.3.2147 loaded as `dxgi.dll`, HDR addon
+0.2026.920.1021 and Ubisoft overlay 173.1.13333.0. The earlier 6.8.0.2156 report
+also faults in device `AddRef`, but has no captured caller stack. Use one
+32-bit addon-enabled ReShade loader named `d3d9.dll` for the documented native
+DX9 setup; the different loader name alone is not established as the crash cause.
 
 ## Extending native coverage
 
@@ -247,7 +293,7 @@ Microsoft documents the top-level block-alignment requirement in
   smooth highlights, SDR-bounded Vanilla, Eagle Vision and transparent HUD edges.
 - Compare Revelations' affected scene in PsychoV and Vanilla, including fog,
   material highlights, transparent objects and shadows.
-- Check the Brotherhood-only Effects slider at 0/50/100, Reset All and Preset Off.
+- Check Brotherhood’s White Gradient Intensity slider at 0/50/100, Reset All and Preset Off.
 - Vary Brotherhood UI Brightness through 80/203/500 nits, including the minimap's
   transformed mask, and compare Vanilla/PsychoV in the white-gradient scene.
 - Check the trilogy overlay title and that peak detection preserves manual values.

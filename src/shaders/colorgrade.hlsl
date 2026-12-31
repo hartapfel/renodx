@@ -302,7 +302,8 @@ Config Create(
 
 float3 ApplyUserColorGrading(
     float3 bt709,
-    Config config) {
+    Config config,
+    bool limit_to_ap1) {
   if (config.exposure == 1.f
       && config.saturation == 1.f
       && config.dechroma == 0.f
@@ -385,10 +386,14 @@ float3 ApplyUserColorGrading(
 
     color = renodx::color::bt709::from::OkLab(perceptual_new);
 
-    color = renodx::color::bt709::clamp::AP1(color);
+    if (limit_to_ap1) color = renodx::color::bt709::clamp::AP1(color);
   }
 
   return color;
+}
+
+float3 ApplyUserColorGrading(float3 bt709, Config config) {
+  return ApplyUserColorGrading(bt709, config, true);
 }
 }  // namespace config
 

@@ -76,12 +76,22 @@ native `COLOR`/`TEXCOORD` declarations and alpha calculations remain intact.
 
 ## Ported behavior
 
-- **Scene:** reversible Adaptive D65 gamut fit and max-channel N2 LUT-domain
-  compression, native grade, range/gamut reconstruction, measured gray anchors,
-  PsychoV-30 and user grading. Auto and manual compression use a working range
-  independent of Game Brightness. A soft upper gamut boundary and the final
-  presentation shoulder preserve highlight variation; see the September 16
-  highlight-fit section below. Color Filter operates in that working range.
+- **Scene** uses the same shared `tonemap/psychov/test35.hlsl` observer as
+  Ghost of Tsushima. The scene shader compresses only the LUT lookup using
+  an anchored C-infinity max-channel shoulder. It restores linear headroom
+  and the grade's signed chroma direction before tone mapping. Nonnegative
+  input requires just one LUT sample. There are no per-pixel gray calibration
+  probes. Both anchors are direct linear values, defaulting to 0.18.
+- **Grading** applies flare and perceptual saturation before PsychoV. Split
+  contrast works in cone space. Highlights and Shadows adjust exposure on
+  opposite sides of the adaptation anchor. Color Filter mixes the graded and
+  pre-LUT colors at equal luminance inside the selected target. Full filter
+  and zero purity skip the second observer.
+- **Display fit** uses the physical peak divided by game white, with white
+  capped at peak. Exact and Smooth fit target BT.709, Display P3 or BT.2020.
+  The scene and covered HUD colors compensate for the same final shoulder,
+  preserving the observer response through FP16 composition. The proxy
+  reapplies that shoulder to include late game draws before encoding HDR10.
 - **LUT precision:** SM3 has no `Texture3D.Load`. Eight `tex3Dlod` calls fetch the
   16³ LUT's vertex texels at `(index + 0.5) / 16`, LOD 0, followed by the same
   explicit trilinear interpolation. These binary-exact texel centers avoid
@@ -96,32 +106,65 @@ native `COLOR`/`TEXCOORD` declarations and alpha calculations remain intact.
   clears it. DX11 proxy presents do not disturb it. The common downsampler is
   replaced only before the LUT, preserving later DOF/Eagle Vision filtering.
 - **Eagle Vision:** preserve `2*x-1`, effect weights, black floor and alpha 1;
-  retain HDR composition for the proxy's final shoulder. The scene is not run
+  retain signed scene channels down to their incoming negative values for the
+  proxy's final shoulder. The scene is not run
   through PsychoV a second time. Vanilla retains the original saturation.
 - **HUD:** inspect actual D3D9 `COLORWRITEENABLE`, `ALPHABLENDENABLE`, `SRCBLEND`,
   `DESTBLEND` and `BLENDOP`. Exclude alpha-only/no-color, multiplicative, and
-  pre-LUT additive `ONE + ONE` draws. Eligible draws decode, scale by
-  `UIWhite / GameWhite`, compensate for the final display shoulder, and re-encode;
-  premultiplied alpha is handled explicitly.
-  The HUD shaders' original alpha values are preserved.
-- **Output:** version 30 enables the port. PsychoV composes in gamma 2.2;
+  pre-LUT additive draws with both blend factors set to ONE. The HUD white
+  level is limited to the display peak. Straight-alpha HUD and video draws
+  invert the final shoulder on the covered source, then divide the encoded
+  result by coverage before DX9 applies its source factor. Premultiplied
+  inputs already include coverage. This preserves fades over black without
+  changing the game's encoded-domain destination blend. A skipped draw
+  rebinds the original shader if our replacement is still bound.
+- **Output** retains bridge marker 30 for existing auxiliary encoders.
+  PsychoV composes in gamma 2.2.
   Vanilla/Off uses sRGB and restores the original SDR range before LUT lookup
-  and at final presentation. The proxy fits the complete PsychoV composition
+  and at final presentation with a fixed 203-nit white. The proxy fits the complete PsychoV composition
   before `SwapChainPass`, which still owns HDR10 output encoding.
   Preset Off keeps FP16 resources, bloom protection and HDR10 transport.
 
-`psychov30.hlsli` is the AC2 reference copy, including its corrected shadow scalar.
-The port changes its surrounding texture API and injection access, not the
-PsychoV algorithm. The 112-byte settings structure stays compatible: SM3 uses
-`c50`–`c56`, which none of the eight selected originals accesses; the DX11 proxy uses `b13`.
-FXC's literal constants also avoid the injected registers.
+The shared observer uses negative infinity for zero channel pressure during
+Smooth fit. SM3 converts the bit pattern to a large positive integer. A
+locally scoped finite log sentinel gives zero pressure after exponentiation.
+Exact fit selects mode 2 regardless of the power. Smooth uses mode 3 and
+power 4. Keeping that power constant avoids an illegal SM3 infinity literal.
+
+The 112-byte buffer keeps the output fields at their original offsets. The
+new controls reuse the old gamma, hue, gamut strength and padding slots.
+SM3 uses `c50`–`c56` and the DX11 proxy uses `b13`. The nine selected original
+shaders do not access those injected registers.
 
 The BC sub-block texture padding, deferred borderless resize, native backbuffer
-copy redirection and presentation-state restoration remain enabled. No video
-shader was replaced. The earlier shared cache/alignment fixes remain prerequisites
+copy redirection and presentation-state restoration remain enabled. The video
+replacement is described in the Video AutoHDR section. The earlier shared cache/alignment fixes remain prerequisites
 for compatible DevKit and addon builds; this shader port changes no shared utility.
 
-## Highlight fit and Vanilla range — 2026-09-16
+## PsychoV-35 verification
+
+The x86 Release build embeds nine SM3 and two SM5 shaders. FXC reports
+1,729 instruction slots for the scene shader. Its bytecode uses the seven
+injected registers and defines no local constants over them.
+
+In offline DXC/Vulkan comparisons, the observer matched Ghost across 169,010
+samples. With an identity LUT, 203-nit game white and 1,000-nit peak, the
+simulated FP16 and PQ output measured 36.55 nits for 18% gray and 999.93 nits
+at peak. The HUD checks covered 23,040 brightness, coverage and blend cases.
+These comparisons exercise the HLSL separately from the DX9 compiler.
+
+Local PsychoV-35 Release builds loaded the addon and DevKit on Proton in
+AC2 and Brotherhood. The AC2 title screen and Brotherhood menu both used
+3840×2160 FP16 scene textures, a 16³ BGRA8 LUT and HDR10 output. All
+8,294,400 pixels in each scene readback were finite. Brotherhood started
+with Highlight Compression 5.00, Highlights 55 and Shadows 48. The AC2
+title check used a saved preset. Revelations was checked offline.
+
+## Earlier highlight fit and Vanilla range — 2026-09-16
+
+The following measurements document the earlier implementation. The fixed
+working volume and LUT-derived anchors were superseded by PsychoV-35.
+
 
 FP16 removes the implicit UNORM clamp both before the LUT and after later
 effects. The native Vanilla LUT path was already bounded, but later additions
@@ -299,12 +342,12 @@ selection, strength, top/bottom tint, saturated absolute blend weight and final
 addition are retained. Vanilla/invalid injection keeps the original saturation.
 It consumes the already-tonemapped gamma-space scene and adds no second tonemapper.
 
-The Brotherhood-only **Effects / White Gradient Intensity** control defaults to
-0 (scene passthrough), with 100 retaining the port's original effect strength.
+The Brotherhood-only **White Gradient Intensity** control defaults to
+100 for the original effect strength. At 0 the scene passes through unchanged.
 Values between them interpolate the full RGBA effect result with the scene;
 the 0 and 100 endpoints retain exact passthrough/full-strength paths. Invalid
 injection still uses the original effect. The control works in both tonemapper
-modes; Reset All restores 0 and Preset Off restores vanilla strength (100).
+modes. Reset All and Preset Off restore vanilla strength (100).
 Visibility uses a case-insensitive `ACBSP.exe` process-name check at addon startup,
 so neither the control nor its otherwise-empty section appears in AC2.
 The intensity occupies the previously unused `c56.y` / `padding_0` slot; the
@@ -769,9 +812,8 @@ RGB, write `c0.w` alpha. Texture alpha is unused. The only original constant is
 
 `Video → Video AutoHDR` uses the shared BT.2446A inverse also used by
 `asscreed3original`, adapted to the trilogy's output domain. It defaults to
-BT2446A, is enabled with PsychoV, and is available in both settings modes for
-all three games. Off/Vanilla bypass the conversion; Preset Off selects Off and
-Reset All restores BT2446A. The setting uses the former padding float at `c56.z`,
+Off and is available with PsychoV in all three games. Vanilla bypasses the
+conversion. Preset Off and Reset All select Off. The setting uses the former padding float at `c56.z`,
 so the injection remains 112 bytes. No resources or video-observation caches are
 added.
 
@@ -779,8 +821,8 @@ The sampled SDR video is decoded with gamma 2.4 for the BT.1886 reference expect
 by BT.2446A. The inverse target is `Peak Brightness * 203 / Game Brightness`;
 its result is normalized to `Peak Brightness / Game Brightness`. This lets Game
 Brightness adjust the curve while retaining the display endpoint. The selected
-BT.709/BT.2020 gamut is respected; signed BT.709 coordinates can carry BT.2020
-colors. The shader removes the existing display shoulder, then writes gamma-2.2
+BT.709, Display P3 or BT.2020 gamut is respected. Signed BT.709 coordinates
+carry wide-gamut colors. The shader removes the existing display shoulder, then writes gamma-2.2
 FP16 for native composition. The unchanged DX11 proxy reapplies that shoulder
 once and calls `SwapChainPass` for HDR10. The original fade alpha remains `c0.w`,
 with the existing native blend guard applied after shader selection. As with

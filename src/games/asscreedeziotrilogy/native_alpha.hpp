@@ -8,7 +8,9 @@
 #include <d3d9.h>
 #include <wrl/client.h>
 
+#include <algorithm>
 #include <array>
+#include <cstdint>
 #include <sstream>
 #include <unordered_map>
 #include <unordered_set>
@@ -31,10 +33,12 @@ struct ShaderVariants {
   // Bits: 1 = bounded alpha, 2 = bounded RGB mask, 4 = expanded lighting.
   std::array<ComPtr<IDirect3DPixelShader9>, 8> variants;
   DWORD attempted_variants = 0;
+  uint64_t last_used = 0;
 };
 
 struct __declspec(uuid("1b90484e-39ca-4b24-b155-ae287c735ae8")) DeviceData {
   std::unordered_map<IDirect3DPixelShader9*, ShaderVariants> shaders;
+  uint64_t shader_usage = 0;
   // ReShade exposes Draw*UP data as temporary buffer bindings. Replaying a
   // guarded draw must bind those buffers and reproduce the native UP unbind.
   IDirect3DVertexBuffer9* up_vertices = nullptr;
@@ -48,11 +52,9 @@ inline bool UsesSourceAlpha(DWORD factor) {
          || factor == D3DBLEND_BOTHINVSRCALPHA;
 }
 
-inline DWORD GetOutputSaturation(IDirect3DDevice9* device) {
-  DWORD enabled = 0, writes = 0, source = 0, dest = 0, operation = 0;
-  if (FAILED(device->GetRenderState(D3DRS_ALPHABLENDENABLE, &enabled)) || !enabled
-      || FAILED(device->GetRenderState(D3DRS_COLORWRITEENABLE, &writes)) || (writes & 7u) == 0
-      || FAILED(device->GetRenderState(D3DRS_SRCBLEND, &source))
+inline DWORD GetBlendMask(IDirect3DDevice9* device) {
+  DWORD source = 0, dest = 0, operation = 0;
+  if (FAILED(device->GetRenderState(D3DRS_SRCBLEND, &source))
       || FAILED(device->GetRenderState(D3DRS_DESTBLEND, &dest))
       || FAILED(device->GetRenderState(D3DRS_BLENDOP, &operation))
       || operation == D3DBLENDOP_MIN || operation == D3DBLENDOP_MAX) return 0;
@@ -70,13 +72,7 @@ inline DWORD GetOutputSaturation(IDirect3DDevice9* device) {
     // HDR, shader alpha, and ordinary additive/opaque draws untouched.
     mask = D3DSP_WRITEMASK_0 | D3DSP_WRITEMASK_1 | D3DSP_WRITEMASK_2;
   }
-  if (mask == 0) return 0;
-
-  ComPtr<IDirect3DSurface9> target;
-  D3DSURFACE_DESC desc;
-  return SUCCEEDED(device->GetRenderTarget(0, &target)) && target != nullptr
-                 && SUCCEEDED(target->GetDesc(&desc)) && desc.Format == D3DFMT_A16B16G16R16F
-             ? mask : 0;
+  return mask;
 }
 
 inline void OnInitDevice(reshade::api::device* device) {
@@ -127,19 +123,12 @@ inline constexpr auto OnCommand = []<typename Context>(Context& context) -> reno
     if (scheduled_shaders.contains(hash)) return {};
   }
   auto* native = reinterpret_cast<IDirect3DDevice9*>(context.cmd_list->get_native());
-  const DWORD mask = GetOutputSaturation(native);
-  bool lighting = expand_lighting && (mask == 0 || mask == D3DSP_WRITEMASK_3);
-  if (lighting && mask == 0) {
-    // Alpha-guarded draws already passed these format/write checks. Only color
-    // rendering into FP16 can use the HDR material variant; depth/mask passes
-    // retain their original bytecode.
-    DWORD writes = 0;
-    ComPtr<IDirect3DSurface9> target;
-    D3DSURFACE_DESC desc;
-    lighting = SUCCEEDED(native->GetRenderState(D3DRS_COLORWRITEENABLE, &writes)) && (writes & 7u) != 0
-               && SUCCEEDED(native->GetRenderTarget(0, &target)) && target != nullptr
-               && SUCCEEDED(target->GetDesc(&desc)) && desc.Format == D3DFMT_A16B16G16R16F;
-  }
+  DWORD enabled = 0, writes = 0;
+  const bool blending = SUCCEEDED(native->GetRenderState(D3DRS_ALPHABLENDENABLE, &enabled)) && enabled != 0;
+  if (!blending && !expand_lighting) return {};
+  if (FAILED(native->GetRenderState(D3DRS_COLORWRITEENABLE, &writes)) || (writes & 7u) == 0) return {};
+  const DWORD mask = blending ? GetBlendMask(native) : 0;
+  const bool lighting = expand_lighting && (mask == 0 || mask == D3DSP_WRITEMASK_3);
   if (mask == 0 && !lighting) return {};
   const unsigned variant = (lighting ? 4u : 0u) | (mask == D3DSP_WRITEMASK_3 ? 1u : mask != 0 ? 2u : 0u);
   auto* data = renodx::utils::data::Get<DeviceData>(context.cmd_list->get_device());
@@ -147,11 +136,27 @@ inline constexpr auto OnCommand = []<typename Context>(Context& context) -> reno
   ComPtr<IDirect3DPixelShader9> original;
   if (FAILED(native->GetPixelShader(&original)) || original == nullptr) return {};
   auto found = data->shaders.find(original.Get());
+  if (found != data->shaders.end()) {
+    found->second.last_used = ++data->shader_usage;
+    // A shader with no patch for this variant needs no target queries. Key
+    // this on the actual bound shader, including addon and live replacements.
+    if ((found->second.attempted_variants & (1u << variant)) != 0
+        && found->second.variants[variant] == nullptr) return {};
+  }
+
+  ComPtr<IDirect3DSurface9> target;
+  D3DSURFACE_DESC desc;
+  if (FAILED(native->GetRenderTarget(0, &target)) || target == nullptr
+      || FAILED(target->GetDesc(&desc)) || desc.Format != D3DFMT_A16B16G16R16F) return {};
+
   if (found == data->shaders.end()) {
-    // Bound retained shader memory even if a future game streams many unique
-    // effects. Originals are retained with variants to prevent pointer reuse.
-    if (data->shaders.size() >= 256) data->shaders.erase(data->shaders.begin());
-    found = data->shaders.emplace(original.Get(), ShaderVariants{.original = original}).first;
+    // Bound retained COM references while keeping frequently reused shaders.
+    if (data->shaders.size() >= 256) {
+      data->shaders.erase(std::min_element(data->shaders.begin(), data->shaders.end(), [](const auto& left, const auto& right) {
+        return left.second.last_used < right.second.last_used;
+      }));
+    }
+    found = data->shaders.emplace(original.Get(), ShaderVariants{.original = original, .last_used = ++data->shader_usage}).first;
   }
   auto& replacement = found->second.variants[variant];
   if ((found->second.attempted_variants & (1u << variant)) == 0) {

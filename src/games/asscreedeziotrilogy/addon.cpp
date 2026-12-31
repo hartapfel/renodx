@@ -8,6 +8,7 @@
 #define RENODX_MODS_SWAPCHAIN_VERSION 2
 
 #include <algorithm>
+#include <cmath>
 #include <cwchar>
 #include <cstring>
 #include <sstream>
@@ -40,30 +41,49 @@ ShaderInjectData shader_injection = {
     .swap_chain_decoding = 1.f,
     .tone_map_type = 1.f,
     .tone_map_exposure = 1.f,
-    .tone_map_gamma = 1.f,
-    .tone_map_highlights = 1.f,
-    .tone_map_shadows = 1.f,
+    .highlight_contrast = 1.f,
+    .tone_map_highlights = 1.1f,
+    .tone_map_shadows = 0.96f,
     .tone_map_contrast = 1.f,
     .tone_map_saturation = 1.f,
     .tone_map_highlight_saturation = 1.f,
-    .psychov_hue_shift = 2.f,
-    .psychov_cone_response_exponent = 1.f,
+    .shadow_contrast = 1.f,
+    .psychov_tone_slope = 1.f,
     .psychov_adaptation_anchor = 0.18f,
     .psychov_background_anchor = 0.18f,
-    .psychov_gamut_compression = 1.f,
-    .psychov_gamut_compression_mode = 1.f,
+    .psychov_purity = 1.f,
+    .psychov_gamut_target = 3.f,
+    .psychov_compression = 5.f,
     .graphics_white_nits = 203.f,
     .color_filter = 1.f,
-    .injection_version = 30.f,
-    .white_gradient_intensity = 0.f,
-    .video_auto_hdr = 1.f,
+    .injection_version = EZIO_INJECTION_VERSION,
+    .white_gradient_intensity = 1.f,
+    .psychov_fit_mode = 2.f,
 };
 
 bool is_brotherhood = false;
 bool scene_tonemapped = false;
 
-bool IsUIColorDraw(reshade::api::command_list* cmd_list) {
-  shader_injection.ui_premultiplied = 0.f;
+// DX9 can change blend/write state without rebinding the pixel shader.
+// Declining a draw must also undo our own previous substitution on that shader.
+bool KeepNativePixelShader(reshade::api::command_list* cmd_list) {
+  auto* state = renodx::utils::shader::GetCurrentState(cmd_list);
+  if (state == nullptr) return false;
+  auto* stage = renodx::utils::shader::GetCurrentPixelState(state);
+  if (stage == nullptr || stage->pipeline_details == nullptr || stage->pipeline_details->is_replacement
+      || stage->pipeline.handle == 0 || stage->pipeline_details->replacement_pipeline.handle == 0) return false;
+
+  Microsoft::WRL::ComPtr<IDirect3DPixelShader9> bound;
+  auto* device = reinterpret_cast<IDirect3DDevice9*>(cmd_list->get_native());
+  if (SUCCEEDED(device->GetPixelShader(&bound))
+      && reinterpret_cast<uintptr_t>(bound.Get()) == stage->pipeline_details->replacement_pipeline.handle) {
+    cmd_list->bind_pipeline(stage->applied_stage, stage->pipeline);
+  }
+  return false;
+}
+
+bool IsOverlayColorDraw(reshade::api::command_list* cmd_list) {
+  shader_injection.source_alpha_blend = 0.f;
   if (cmd_list->get_device()->get_api() != reshade::api::device_api::d3d9) return false;
 
   auto* device = reinterpret_cast<IDirect3DDevice9*>(cmd_list->get_native());
@@ -71,7 +91,7 @@ bool IsUIColorDraw(reshade::api::command_list* cmd_list) {
   DWORD blend_enabled = 0;
   if (FAILED(device->GetRenderState(D3DRS_COLORWRITEENABLE, &write_mask))
       || (write_mask & (D3DCOLORWRITEENABLE_RED | D3DCOLORWRITEENABLE_GREEN | D3DCOLORWRITEENABLE_BLUE)) == 0
-      || FAILED(device->GetRenderState(D3DRS_ALPHABLENDENABLE, &blend_enabled))) return false;
+      || FAILED(device->GetRenderState(D3DRS_ALPHABLENDENABLE, &blend_enabled))) return KeepNativePixelShader(cmd_list);
   if (blend_enabled == FALSE) return true;
 
   DWORD source = 0;
@@ -79,13 +99,15 @@ bool IsUIColorDraw(reshade::api::command_list* cmd_list) {
   DWORD operation = 0;
   if (FAILED(device->GetRenderState(D3DRS_SRCBLEND, &source))
       || FAILED(device->GetRenderState(D3DRS_DESTBLEND, &dest))
-      || FAILED(device->GetRenderState(D3DRS_BLENDOP, &operation))) return false;
+      || FAILED(device->GetRenderState(D3DRS_BLENDOP, &operation))) return KeepNativePixelShader(cmd_list);
   if (source == D3DBLEND_DESTCOLOR || source == D3DBLEND_INVDESTCOLOR
-      || dest == D3DBLEND_SRCCOLOR || dest == D3DBLEND_INVSRCCOLOR) return false;
+      || dest == D3DBLEND_SRCCOLOR || dest == D3DBLEND_INVSRCCOLOR) return KeepNativePixelShader(cmd_list);
   // These UI hashes also draw the sun/flare into the pre-LUT scene.
   if (!scene_tonemapped && operation == D3DBLENDOP_ADD
-      && source == D3DBLEND_ONE && dest == D3DBLEND_ONE) return false;
-  shader_injection.ui_premultiplied = source == D3DBLEND_ONE && dest == D3DBLEND_INVSRCALPHA ? 1.f : 0.f;
+      && source == D3DBLEND_ONE && dest == D3DBLEND_ONE) return KeepNativePixelShader(cmd_list);
+  if (operation == D3DBLENDOP_ADD && (source == D3DBLEND_SRCALPHA || source == D3DBLEND_BOTHSRCALPHA)) {
+    shader_injection.source_alpha_blend = 1.f;
+  }
   return true;
 }
 
@@ -95,24 +117,14 @@ bool IsPsychoV() {
 
 renodx::utils::settings::Settings settings = {
     new renodx::utils::settings::Setting{
-        .key = "SettingsMode",
-        .value_type = renodx::utils::settings::SettingValueType::INTEGER,
-        .default_value = 0.f,
-        .can_reset = false,
-        .label = "Settings Mode",
-        .labels = {"Simple", "Advanced"},
-        .is_global = true,
-    },
-    new renodx::utils::settings::Setting{
         .key = "ToneMapType",
         .binding = &shader_injection.tone_map_type,
         .value_type = renodx::utils::settings::SettingValueType::INTEGER,
         .default_value = 1.f,
-        .can_reset = false,
         .label = "Tone Mapper",
         .section = "Tone Mapping",
-        .tooltip = "Selects the native scene tone mapper.",
-        .labels = {"Vanilla", "PsychoV-30"},
+        .tooltip = "Vanilla displays the original SDR scene and UI at 203 nits. PsychoV-35 enables HDR grading and independent brightness controls.",
+        .labels = {"Vanilla", "PsychoV-35"},
     },
     new renodx::utils::settings::Setting{
         .key = "ToneMapPeakNits",
@@ -122,9 +134,14 @@ renodx::utils::settings::Settings settings = {
         .label = "Peak Brightness",
         .section = "Tone Mapping",
         .tooltip = "Display peak brightness in nits. Automatically detected for the default; manual adjustments are preserved. Reset restores the detected peak.",
-        .min = 400.f,
-        .max = 4000.f,
-        .is_enabled = []() { return IsPsychoV(); },
+        .min = 48.f,
+        .max = 10000.f,
+        .is_enabled = &IsPsychoV,
+        .on_change = []() {
+          // Ctrl+click text input can bypass the slider limits.
+          auto* peak = renodx::utils::settings::FindSetting("ToneMapPeakNits");
+          peak->value = std::isfinite(peak->value) ? std::clamp(peak->value, peak->min, peak->max) : peak->default_value;
+        },
     },
     new renodx::utils::settings::Setting{
         .key = "ToneMapGameNits",
@@ -133,9 +150,9 @@ renodx::utils::settings::Settings settings = {
         .label = "Game Brightness",
         .section = "Tone Mapping",
         .tooltip = "Scene reference white in HDR output, independent of HUD brightness.",
-        .min = 80.f,
+        .min = 48.f,
         .max = 500.f,
-        .is_enabled = []() { return IsPsychoV(); },
+        .is_enabled = &IsPsychoV,
     },
     new renodx::utils::settings::Setting{
         .key = "ToneMapUINits",
@@ -144,21 +161,80 @@ renodx::utils::settings::Settings settings = {
         .label = "UI Brightness",
         .section = "Tone Mapping",
         .tooltip = "Brightness of supported HUD and menu color draws, independent of scene white. Masks and multiplicative draws retain native behavior.",
-        .min = 80.f,
+        .min = 48.f,
         .max = 500.f,
-        .is_enabled = []() { return IsPsychoV(); },
+        .is_enabled = &IsPsychoV,
     },
     new renodx::utils::settings::Setting{
-        .key = "ToneMapHueShift",
-        .binding = &shader_injection.psychov_hue_shift,
-        .default_value = 100.f,
-        .label = "Hue Shift",
+        .key = "PsychoVAdaptationAnchor",
+        .binding = &shader_injection.psychov_adaptation_anchor,
+        .default_value = 0.18f,
+        .label = "Adaptation Anchor",
         .section = "Tone Mapping",
-        .tooltip = "Shifts PsychoV-30 fire hues away from pink towards orange.",
+        .tooltip = "Scene-linear input that maps to the background anchor.",
+        .min = 0.01f,
+        .max = 0.5f,
+        .format = "%.3f",
+        .is_visible = &IsPsychoV,
+    },
+    new renodx::utils::settings::Setting{
+        .key = "PsychoVBackgroundAnchor",
+        .binding = &shader_injection.psychov_background_anchor,
+        .default_value = 0.18f,
+        .label = "Background Anchor",
+        .section = "Tone Mapping",
+        .tooltip = "Output at the adaptation anchor, relative to game white.",
+        .min = 0.01f,
+        .max = 0.5f,
+        .format = "%.4f",
+        .is_visible = &IsPsychoV,
+    },
+    new renodx::utils::settings::Setting{
+        .key = "ColorGradeConeContrast",
+        .binding = &shader_injection.psychov_tone_slope,
+        .default_value = 50.f,
+        .label = "Tone Slope",
+        .section = "Tone Mapping",
+        .tooltip = "Adjusts the cone response around the adaptation anchor. 50 gives an exponent of 1.",
+        .min = 10.f,
         .max = 100.f,
-        .is_enabled = []() { return IsPsychoV(); },
         .parse = [](float value) { return value * 0.02f; },
-        .is_visible = []() { return IsPsychoV() && settings[0]->GetValue() >= 1.f; },
+        .is_visible = &IsPsychoV,
+    },
+    new renodx::utils::settings::Setting{
+        .key = "PsychoVHighlightCompression",
+        .binding = &shader_injection.psychov_compression,
+        .default_value = 5.f,
+        .label = "Highlight Compression",
+        .section = "Tone Mapping",
+        .tooltip = "Controls how the cone response approaches peak brightness. Use 0 for automatic compression.",
+        .max = 5.f,
+        .format = "%.2f",
+        .is_visible = &IsPsychoV,
+    },
+    new renodx::utils::settings::Setting{
+        .key = "PsychoVGamutFit",
+        .binding = &shader_injection.psychov_fit_mode,
+        .value_type = renodx::utils::settings::SettingValueType::INTEGER,
+        .default_value = 0.f,
+        .label = "Gamut Fit",
+        .section = "Tone Mapping",
+        .tooltip = "Exact preserves colors inside the target. Smooth rolls saturated colors toward its boundary.",
+        .labels = {"Exact", "Smooth"},
+        .parse = [](float value) { return value == 0.f ? 2.f : 3.f; },
+        .is_visible = &IsPsychoV,
+    },
+    new renodx::utils::settings::Setting{
+        .key = "PsychoVGamutCompressionMode",
+        .binding = &shader_injection.psychov_gamut_target,
+        .value_type = renodx::utils::settings::SettingValueType::INTEGER,
+        .default_value = 2.f,
+        .label = "HDR Gamut Target",
+        .section = "Tone Mapping",
+        .tooltip = "Sets the D65 color gamut used by the PsychoV fit. HDR10 output uses the BT.2020 container.",
+        .labels = {"BT.709", "BT.2020", "Display P3"},
+        .parse = [](float value) { return value == 2.f ? 3.f : value; },
+        .is_visible = &IsPsychoV,
     },
     new renodx::utils::settings::Setting{
         .key = "ColorGradeExposure",
@@ -168,43 +244,49 @@ renodx::utils::settings::Settings settings = {
         .section = "Color Grading",
         .max = 2.f,
         .format = "%.2f",
-        .is_enabled = []() { return IsPsychoV(); },
-        .is_visible = []() { return settings[0]->GetValue() >= 1.f; },
-    },
-    new renodx::utils::settings::Setting{
-        .key = "ColorGradeGamma",
-        .binding = &shader_injection.tone_map_gamma,
-        .default_value = 1.f,
-        .label = "Gamma",
-        .section = "Color Grading",
-        .min = 0.75f,
-        .max = 1.25f,
-        .format = "%.2f",
-        .is_enabled = []() { return IsPsychoV(); },
-        .is_visible = []() { return settings[0]->GetValue() >= 1.f; },
+        .is_visible = &IsPsychoV,
     },
     new renodx::utils::settings::Setting{
         .key = "ColorGradeHighlights",
         .binding = &shader_injection.tone_map_highlights,
-        .default_value = 50.f,
+        .default_value = 55.f,
         .label = "Highlights",
         .section = "Color Grading",
         .max = 100.f,
-        .is_enabled = []() { return IsPsychoV(); },
         .parse = [](float value) { return value * 0.02f; },
-        .is_visible = []() { return settings[0]->GetValue() >= 1.f; },
+        .is_visible = &IsPsychoV,
+    },
+    new renodx::utils::settings::Setting{
+        .key = "ColorGradeHighlightContrast",
+        .binding = &shader_injection.highlight_contrast,
+        .default_value = 50.f,
+        .label = "Highlight Contrast",
+        .section = "Color Grading",
+        .tooltip = "Adjusts contrast above the adaptation anchor. 50 preserves the original response.",
+        .max = 100.f,
+        .parse = [](float value) { return value * 0.02f; },
+        .is_visible = &IsPsychoV,
     },
     new renodx::utils::settings::Setting{
         .key = "ColorGradeShadows",
         .binding = &shader_injection.tone_map_shadows,
-        .default_value = 50.f,
+        .default_value = 48.f,
         .label = "Shadows",
         .section = "Color Grading",
-        .tooltip = "Darkens shadows below 50 and lifts them above 50. Preserves black and the adaptation anchor.",
         .max = 100.f,
-        .is_enabled = []() { return IsPsychoV(); },
         .parse = [](float value) { return value * 0.02f; },
-        .is_visible = []() { return settings[0]->GetValue() >= 1.f; },
+        .is_visible = &IsPsychoV,
+    },
+    new renodx::utils::settings::Setting{
+        .key = "ColorGradeShadowContrast",
+        .binding = &shader_injection.shadow_contrast,
+        .default_value = 50.f,
+        .label = "Shadow Contrast",
+        .section = "Color Grading",
+        .tooltip = "Adjusts contrast below the adaptation anchor. 50 preserves the original response.",
+        .max = 100.f,
+        .parse = [](float value) { return value * 0.02f; },
+        .is_visible = &IsPsychoV,
     },
     new renodx::utils::settings::Setting{
         .key = "ColorGradeContrast",
@@ -213,9 +295,8 @@ renodx::utils::settings::Settings settings = {
         .label = "Contrast",
         .section = "Color Grading",
         .max = 100.f,
-        .is_enabled = []() { return IsPsychoV(); },
         .parse = [](float value) { return value * 0.02f; },
-        .is_visible = []() { return settings[0]->GetValue() >= 1.f; },
+        .is_visible = &IsPsychoV,
     },
     new renodx::utils::settings::Setting{
         .key = "ColorGradeSaturation",
@@ -224,9 +305,19 @@ renodx::utils::settings::Settings settings = {
         .label = "Saturation",
         .section = "Color Grading",
         .max = 100.f,
-        .is_enabled = []() { return IsPsychoV(); },
         .parse = [](float value) { return value * 0.02f; },
-        .is_visible = []() { return settings[0]->GetValue() >= 1.f; },
+        .is_visible = &IsPsychoV,
+    },
+    new renodx::utils::settings::Setting{
+        .key = "PsychoVPurity",
+        .binding = &shader_injection.psychov_purity,
+        .default_value = 50.f,
+        .label = "Color Purity",
+        .section = "Color Grading",
+        .tooltip = "Adjusts color relative to the adaptation white before the cone response. 50 preserves incoming purity.",
+        .max = 100.f,
+        .parse = [](float value) { return value * 0.02f; },
+        .is_visible = &IsPsychoV,
     },
     new renodx::utils::settings::Setting{
         .key = "ColorGradeHighlightSaturation",
@@ -236,9 +327,8 @@ renodx::utils::settings::Settings settings = {
         .section = "Color Grading",
         .tooltip = "Adds or removes highlight color.",
         .max = 100.f,
-        .is_enabled = []() { return IsPsychoV(); },
         .parse = [](float value) { return value * 0.02f; },
-        .is_visible = []() { return settings[0]->GetValue() >= 1.f; },
+        .is_visible = &IsPsychoV,
     },
     new renodx::utils::settings::Setting{
         .key = "ColorGradeBlowout",
@@ -246,11 +336,10 @@ renodx::utils::settings::Settings settings = {
         .default_value = 0.f,
         .label = "Blowout",
         .section = "Color Grading",
-        .tooltip = "Controls color loss from overexposure.",
+        .tooltip = "Controls highlight desaturation due to overexposure.",
         .max = 100.f,
-        .is_enabled = []() { return IsPsychoV(); },
         .parse = [](float value) { return value * 0.01f; },
-        .is_visible = []() { return settings[0]->GetValue() >= 1.f; },
+        .is_visible = &IsPsychoV,
     },
     new renodx::utils::settings::Setting{
         .key = "ColorGradeFlare",
@@ -258,11 +347,10 @@ renodx::utils::settings::Settings settings = {
         .default_value = 0.f,
         .label = "Flare",
         .section = "Color Grading",
-        .tooltip = "Flare/glare compensation.",
+        .tooltip = "Compensates for flare and glare in the scene. Set to 0 to disable.",
         .max = 100.f,
-        .is_enabled = []() { return IsPsychoV(); },
-        .parse = [](float value) { return value * 0.01f; },
-        .is_visible = []() { return settings[0]->GetValue() >= 1.f; },
+        .parse = [](float value) { return 0.1f * std::pow(value * 0.01f, 10.f); },
+        .is_visible = &IsPsychoV,
     },
     new renodx::utils::settings::Setting{
         .key = "ColorGradeFilter",
@@ -270,93 +358,18 @@ renodx::utils::settings::Settings settings = {
         .default_value = 100.f,
         .label = "Color Filter",
         .section = "Color Grading",
-        .tooltip = "Strength of the native scene color grade. 0 removes its color changes; 100 retains the original grade. Preserves graded luminance and scene lighting.",
+        .tooltip = "Controls the scene's color filter while preserving lighting and graded luminance. 100% keeps the full filter.",
         .max = 100.f,
-        .is_enabled = []() { return IsPsychoV(); },
+        .format = "%.0f%%",
         .parse = [](float value) { return value * 0.01f; },
-        .is_visible = []() { return settings[0]->GetValue() >= 1.f; },
-    },
-    new renodx::utils::settings::Setting{
-        .key = "PsychoVConeResponseExponent",
-        .binding = &shader_injection.psychov_cone_response_exponent,
-        .default_value = 1.0f,
-        .label = "Cone Response Exponent",
-        .section = "PsychoV30",
-        .tooltip = "Scales the cone response around the LUT-calibrated gray anchor. 1.0 retains the baseline slope.",
-        .min = 0.1f,
-        .max = 5.f,
-        .format = "%.2f",
-        .is_enabled = []() { return IsPsychoV(); },
-        .is_visible = []() { return IsPsychoV() && settings[0]->GetValue() >= 1.f; },
-    },
-    new renodx::utils::settings::Setting{
-        .key = "PsychoVAdaptationAnchor",
-        .binding = &shader_injection.psychov_adaptation_anchor,
-        .default_value = 0.18f,
-        .label = "Adaptation Anchor",
-        .section = "PsychoV30",
-        .tooltip = "Scales PsychoV-30's calibrated input anchor. 0.18 preserves the baseline; higher values generally darken the scene. Does not change the calibrated cone slope.",
-        .min = 0.01f,
-        .max = 0.5f,
-        .format = "%.4f",
-        .is_enabled = []() { return IsPsychoV(); },
-        .is_visible = []() { return IsPsychoV() && settings[0]->GetValue() >= 1.f; },
-    },
-    new renodx::utils::settings::Setting{
-        .key = "PsychoVBackgroundAnchor",
-        .binding = &shader_injection.psychov_background_anchor,
-        .default_value = 0.18f,
-        .label = "Background Anchor",
-        .section = "PsychoV30",
-        .tooltip = "Scales PsychoV-30's calibrated output anchor. 0.18 preserves the baseline; higher values generally brighten the scene. Does not change the calibrated cone slope.",
-        .min = 0.01f,
-        .max = 0.5f,
-        .format = "%.4f",
-        .is_enabled = []() { return IsPsychoV(); },
-        .is_visible = []() { return IsPsychoV() && settings[0]->GetValue() >= 1.f; },
-    },
-    new renodx::utils::settings::Setting{
-        .key = "PsychoVGamutCompression",
-        .binding = &shader_injection.psychov_gamut_compression,
-        .default_value = 1.f,
-        .label = "Gamut Compression",
-        .section = "PsychoV30",
-        .tooltip = "Controls PsychoV-30's projection into the selected display gamut.",
-        .max = 1.f,
-        .format = "%.2f",
-        .is_enabled = []() { return IsPsychoV(); },
-        .is_visible = []() { return IsPsychoV() && settings[0]->GetValue() >= 1.f; },
-    },
-    new renodx::utils::settings::Setting{
-        .key = "PsychoVGamutCompressionMode",
-        .binding = &shader_injection.psychov_gamut_compression_mode,
-        .value_type = renodx::utils::settings::SettingValueType::BOOLEAN,
-        .default_value = 1.f,
-        .label = "Gamut Compression Target",
-        .section = "PsychoV30",
-        .tooltip = "Selects the display gamut used by PsychoV-30's target-volume projection.",
-        .labels = {"BT.709", "BT.2020"},
-        .is_enabled = []() { return IsPsychoV(); },
-        .is_visible = []() { return IsPsychoV() && settings[0]->GetValue() >= 1.f; },
-    },
-    new renodx::utils::settings::Setting{
-        .key = "PsychoVCompression",
-        .binding = &shader_injection.psychov_compression,
-        .default_value = 0.f,
-        .label = "Compression (0 = Auto)",
-        .section = "PsychoV30",
-        .tooltip = "0 uses automatic compression with a wider HDR working range and smooth display roll-off. Positive values set PsychoV's response power directly at the selected display peak.",
-        .max = 5.f,
-        .format = "%.2f",
-        .is_enabled = []() { return IsPsychoV(); },
-        .is_visible = []() { return IsPsychoV() && settings[0]->GetValue() >= 1.f; },
+        .is_visible = &IsPsychoV,
     },
     new renodx::utils::settings::Setting{
         .key = "WhiteGradientIntensity",
         .binding = &shader_injection.white_gradient_intensity,
-        .default_value = 0.f,
+        .default_value = 100.f,
         .label = "White Gradient Intensity",
-        .section = "Effects",
+        .section = "Brotherhood",
         .tooltip = "Strength of Brotherhood's white gradient overlay. 0 turns it off; 100 retains the original intensity.",
         .min = 0.f,
         .max = 100.f,
@@ -367,12 +380,12 @@ renodx::utils::settings::Settings settings = {
         .key = "FxVideoAutoHDR",
         .binding = &shader_injection.video_auto_hdr,
         .value_type = renodx::utils::settings::SettingValueType::INTEGER,
-        .default_value = 1.f,
+        .default_value = 0.f,
         .label = "Video AutoHDR",
         .section = "Video",
         .tooltip = "Expands prerendered SDR video to HDR using BT.2446 Method A. Uses Game and Peak Brightness; Vanilla keeps the original video colors.",
         .labels = {"Off", "BT2446A"},
-        .is_enabled = []() { return IsPsychoV(); },
+        .is_enabled = &IsPsychoV,
     },
     new renodx::utils::settings::Setting{
         .value_type = renodx::utils::settings::SettingValueType::BUTTON,
@@ -380,31 +393,6 @@ renodx::utils::settings::Settings settings = {
         .section = "Options",
         .group = "button-line-2",
         .on_change = []() { renodx::utils::settings::ResetSettings(); },
-    },
-    new renodx::utils::settings::Setting{
-        .value_type = renodx::utils::settings::SettingValueType::BUTTON,
-        .label = "Recommended",
-        .section = "Options",
-        .group = "button-line-1",
-        .tooltip = "Recommended setting for HDR-look with brighter highlights and colour saturation.",
-        .tint = 0xFF5F5F,
-        .is_enabled = []() { return IsPsychoV(); },
-        .on_change = []() {
-          for (const auto* setting : settings) {
-            if (setting->section != "Tone Mapping"
-                && setting->section != "Color Grading"
-                && setting->section != "PsychoV30") continue;
-            if (setting->key == "ToneMapType"
-                || setting->key == "ToneMapGameNits"
-                || setting->key == "ToneMapUINits") continue;
-            renodx::utils::settings::UpdateSetting(setting->key, setting->default_value);
-          }
-          renodx::utils::settings::UpdateSettings({
-              {"PsychoVConeResponseExponent", 1.17f},
-              {"ColorGradeShadows", 70.f},
-              {"ColorGradeFlare", 60.f},
-          });
-        },
     },
     new renodx::utils::settings::Setting{
         .value_type = renodx::utils::settings::SettingValueType::TEXT,
@@ -476,32 +464,11 @@ renodx::utils::settings::Settings settings = {
 void OnPresetOff() {
   renodx::utils::settings::UpdateSettings({
       {"ToneMapType", 0.f},
-      {"ToneMapPeakNits", 1000.f},
-      {"ToneMapGameNits", 203.f},
-      {"ToneMapUINits", 203.f},
-      {"ToneMapHueShift", 0.f},
-      {"PsychoVConeResponseExponent", 1.f},
-      {"PsychoVAdaptationAnchor", 0.18f},
-      {"PsychoVBackgroundAnchor", 0.18f},
-      {"PsychoVGamutCompression", 1.f},
-      {"PsychoVGamutCompressionMode", 1.f},
-      {"PsychoVCompression", 0.f},
-      {"ColorGradeExposure", 1.f},
-      {"ColorGradeGamma", 1.f},
-      {"ColorGradeHighlights", 50.f},
-      {"ColorGradeShadows", 50.f},
-      {"ColorGradeContrast", 50.f},
-      {"ColorGradeSaturation", 50.f},
-      {"ColorGradeHighlightSaturation", 50.f},
-      {"ColorGradeBlowout", 0.f},
-      {"ColorGradeFlare", 0.f},
-      {"ColorGradeFilter", 100.f},
       {"WhiteGradientIntensity", 100.f},
       {"FxVideoAutoHDR", 0.f},
   });
 }
 
-bool fired_on_init_swapchain = false;
 bool initialized = false;
 bool native_borderless_pending = false;
 
@@ -546,24 +513,24 @@ void OnInitSwapchain(reshade::api::swapchain* swapchain, bool resize) {
     native_borderless_pending = true;
     return;
   }
-  if (fired_on_init_swapchain) return;
-  // Peak detection belongs to the DX11 presentation proxy.
+  // The DX11 proxy owns the HDR output. Keep a saved 1000-nit peak
+  // distinct from the fallback and refresh the reset target after a resize.
   if (!renodx::utils::swapchain::IsDXGI(swapchain)) return;
+  const auto peak = renodx::utils::swapchain::GetPeakNits(swapchain);
+  if (!peak.has_value() || !std::isfinite(*peak) || *peak <= 0.f) return;
 
-  auto peak = renodx::utils::swapchain::GetPeakNits(swapchain);
-  if (!peak.has_value()) return;
-
-  auto* peak_setting = renodx::utils::settings::FindSetting("ToneMapPeakNits");
-  if (peak_setting == nullptr) return;
-  const bool using_default_peak = peak_setting->GetValue() == peak_setting->default_value;
-  peak_setting->default_value = std::clamp(peak.value(), peak_setting->min, peak_setting->max);
-  peak_setting->can_reset = true;
-
-  if (using_default_peak) {
-    peak_setting->Set(peak_setting->default_value)->Write();
-  }
-
-  fired_on_init_swapchain = true;
+  auto* setting = renodx::utils::settings::FindSetting("ToneMapPeakNits");
+  if (setting == nullptr) return;
+  const auto preset = renodx::utils::settings::GetCurrentPresetName();
+  float saved_peak = 0.f;
+  const bool has_saved = !preset.empty()
+                         && reshade::get_config_value(nullptr, preset.c_str(), setting->key.c_str(), saved_peak);
+  const bool use_detected = !preset.empty()
+                            && (has_saved ? !std::isfinite(saved_peak) || saved_peak <= 0.f
+                                          : setting->GetValue() == setting->default_value || !std::isfinite(setting->GetValue()));
+  setting->default_value = std::clamp(*peak, setting->min, setting->max);
+  setting->can_reset = true;
+  if (use_detected) setting->Set(setting->default_value)->Write();
 }
 
 void OnPresent(
@@ -623,7 +590,12 @@ extern "C" __declspec(dllexport) constexpr const char* DESCRIPTION = "Native DX9
 extern "C" __declspec(dllexport) bool __cdecl RenodxEzioReadOutputParameters(ac2::output_bridge::Parameters* parameters) {
   if (!parameters || parameters->version != 1 || parameters->size != sizeof(*parameters)) return false;
   static_assert(sizeof(parameters->injection) == sizeof(shader_injection));
-  std::memcpy(parameters->injection, &shader_injection, sizeof(shader_injection));
+  // Older output encoders read these slots directly. Give them the same
+  // effective limits as the proxy even when the selected peak is below white.
+  auto output = shader_injection;
+  if (output.tone_map_type == 0.f) output.peak_white_nits = 203.f;
+  output.paper_white_nits = std::min(output.paper_white_nits, output.peak_white_nits);
+  std::memcpy(parameters->injection, &output, sizeof(output));
   return true;
 }
 
@@ -640,10 +612,11 @@ BOOL APIENTRY DllMain(HMODULE h_module, DWORD fdw_reason, LPVOID) {
         };
         custom_shaders.at(0xB4D7A117u).on_replace = [](reshade::api::command_list* cmd_list) {
           // The same downsampler is used by post-LUT DOF/Eagle Vision.
-          return !scene_tonemapped && cmd_list->get_device()->get_api() == reshade::api::device_api::d3d9;
+          if (cmd_list->get_device()->get_api() != reshade::api::device_api::d3d9) return false;
+          return !scene_tonemapped || KeepNativePixelShader(cmd_list);
         };
-        for (const auto hash : {0x7258C5E9u, 0x5E3A6B72u, 0xFB5A6594u, 0xAFDE4E3Du}) {
-          custom_shaders.at(hash).on_replace = &IsUIColorDraw;
+        for (const auto hash : {0x7258C5E9u, 0x5E3A6B72u, 0xFB5A6594u, 0xAFDE4E3Du, 0x947F8B85u}) {
+          custom_shaders.at(hash).on_replace = &IsOverlayColorDraw;
         }
         renodx::mods::shader::force_pipeline_cloning = true;
         renodx::mods::shader::expected_constant_buffer_space = 50;

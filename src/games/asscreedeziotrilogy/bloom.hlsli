@@ -10,7 +10,7 @@
 // Work in the native encoded/mask domain used by the subsequent multiplication.
 float3 AC2BloomSeed(float3 color) {
   // FP16 mask gains need the same protection in Vanilla/Off and PsychoV.
-  if (CUSTOM_INJECTION_VERSION != 30.f) return color;
+  if (!CUSTOM_INJECTION_VALID) return color;
   float peak = max(color.r, max(color.g, color.b));
   if (peak <= 1.f) return color;
   // f(x) = 2 - 1/x: value and slope match identity at 1, with no hard clip.
