@@ -35,30 +35,26 @@ renodx::mods::shader::CustomShaders custom_shaders = {
     __ALL_CUSTOM_SHADERS,
 };
 ShaderInjectData shader_injection = {
-    .output_mode = 1.f,
+    .psychov_cone_bleach = 1.f,
     .paper_white_nits = 203.f,
     .peak_white_nits = 1000.f,
-    .swap_chain_decoding = 1.f,
+    .psychov_hue_clip_point = 1.f,
     .tone_map_type = 1.f,
     .tone_map_exposure = 1.f,
-    .highlight_contrast = 1.f,
     .tone_map_highlights = 1.1f,
     .tone_map_shadows = 0.96f,
-    .tone_map_contrast = 1.f,
     .tone_map_saturation = 1.f,
     .tone_map_highlight_saturation = 1.f,
-    .shadow_contrast = 1.f,
     .psychov_tone_slope = 1.f,
     .psychov_adaptation_anchor = 0.18f,
     .psychov_background_anchor = 0.18f,
-    .psychov_purity = 1.f,
+    .psychov_hue_clip_strength = 0.35f,
     .psychov_gamut_target = 3.f,
     .psychov_compression = 5.f,
     .graphics_white_nits = 203.f,
     .color_filter = 1.f,
     .injection_version = EZIO_INJECTION_VERSION,
     .white_gradient_intensity = 1.f,
-    .psychov_fit_mode = 2.f,
 };
 
 bool is_brotherhood = false;
@@ -115,6 +111,12 @@ bool IsPsychoV() {
   return shader_injection.tone_map_type == 1.f;
 }
 
+bool ShowHueClipSettings() { return IsPsychoV() && shader_injection.psychov_hue_clip_strength > 0.f; }
+
+// PsychoV combines the two contrast factors multiplicatively. Keep each
+// factor in [0.5, 2] so the response remains positive at both slider limits.
+float ParseContrast(float value) { return std::exp2((value - 50.f) * 0.02f) - 1.f; }
+
 renodx::utils::settings::Settings settings = {
     new renodx::utils::settings::Setting{
         .key = "ToneMapType",
@@ -123,8 +125,8 @@ renodx::utils::settings::Settings settings = {
         .default_value = 1.f,
         .label = "Tone Mapper",
         .section = "Tone Mapping",
-        .tooltip = "Vanilla displays the original SDR scene and UI at 203 nits. PsychoV-35 enables HDR grading and independent brightness controls.",
-        .labels = {"Vanilla", "PsychoV-35"},
+        .tooltip = "Vanilla displays the original SDR scene and UI at 203 nits. PsychoV-39 enables HDR grading and independent brightness controls.",
+        .labels = {"Vanilla", "PsychoV-39"},
     },
     new renodx::utils::settings::Setting{
         .key = "ToneMapPeakNits",
@@ -210,18 +212,8 @@ renodx::utils::settings::Settings settings = {
         .tooltip = "Controls how the cone response approaches peak brightness. Use 0 for automatic compression.",
         .max = 5.f,
         .format = "%.2f",
-        .is_visible = &IsPsychoV,
-    },
-    new renodx::utils::settings::Setting{
-        .key = "PsychoVGamutFit",
-        .binding = &shader_injection.psychov_fit_mode,
-        .value_type = renodx::utils::settings::SettingValueType::INTEGER,
-        .default_value = 0.f,
-        .label = "Gamut Fit",
-        .section = "Tone Mapping",
-        .tooltip = "Exact preserves colors inside the target. Smooth rolls saturated colors toward its boundary.",
-        .labels = {"Exact", "Smooth"},
-        .parse = [](float value) { return value == 0.f ? 2.f : 3.f; },
+        // Values below one slider step can round the anchor power to 1.
+        .parse = [](float value) { return value == 0.f ? 0.f : std::max(value, 0.01f); },
         .is_visible = &IsPsychoV,
     },
     new renodx::utils::settings::Setting{
@@ -231,7 +223,7 @@ renodx::utils::settings::Settings settings = {
         .default_value = 2.f,
         .label = "HDR Gamut Target",
         .section = "Tone Mapping",
-        .tooltip = "Sets the D65 color gamut used by the PsychoV fit. HDR10 output uses the BT.2020 container.",
+        .tooltip = "Sets the target for the PsychoV Log 1-Step gamut fit. HDR10 output uses the BT.2020 container.",
         .labels = {"BT.709", "BT.2020", "Display P3"},
         .parse = [](float value) { return value == 2.f ? 3.f : value; },
         .is_visible = &IsPsychoV,
@@ -252,6 +244,7 @@ renodx::utils::settings::Settings settings = {
         .default_value = 55.f,
         .label = "Highlights",
         .section = "Color Grading",
+        .tooltip = "Adjusts scene exposure above the adaptation anchor before tone mapping. 50 is neutral.",
         .max = 100.f,
         .parse = [](float value) { return value * 0.02f; },
         .is_visible = &IsPsychoV,
@@ -262,9 +255,9 @@ renodx::utils::settings::Settings settings = {
         .default_value = 50.f,
         .label = "Highlight Contrast",
         .section = "Color Grading",
-        .tooltip = "Adjusts contrast above the adaptation anchor. 50 preserves the original response.",
+        .tooltip = "Higher values brighten tones above the gray anchor while keeping the peak fixed. 50 is neutral.",
         .max = 100.f,
-        .parse = [](float value) { return value * 0.02f; },
+        .parse = &ParseContrast,
         .is_visible = &IsPsychoV,
     },
     new renodx::utils::settings::Setting{
@@ -273,6 +266,7 @@ renodx::utils::settings::Settings settings = {
         .default_value = 48.f,
         .label = "Shadows",
         .section = "Color Grading",
+        .tooltip = "Adjusts scene exposure below the adaptation anchor before tone mapping. 50 is neutral.",
         .max = 100.f,
         .parse = [](float value) { return value * 0.02f; },
         .is_visible = &IsPsychoV,
@@ -283,19 +277,20 @@ renodx::utils::settings::Settings settings = {
         .default_value = 50.f,
         .label = "Shadow Contrast",
         .section = "Color Grading",
-        .tooltip = "Adjusts contrast below the adaptation anchor. 50 preserves the original response.",
+        .tooltip = "Higher values deepen shadows below the gray anchor while keeping black fixed. 50 is neutral.",
         .max = 100.f,
-        .parse = [](float value) { return value * 0.02f; },
+        .parse = &ParseContrast,
         .is_visible = &IsPsychoV,
     },
     new renodx::utils::settings::Setting{
         .key = "ColorGradeContrast",
         .binding = &shader_injection.tone_map_contrast,
         .default_value = 50.f,
-        .label = "Contrast",
+        .label = "Midtone Contrast",
         .section = "Color Grading",
+        .tooltip = "Adjusts both sides of the gray anchor together. 50 is neutral.",
         .max = 100.f,
-        .parse = [](float value) { return value * 0.02f; },
+        .parse = &ParseContrast,
         .is_visible = &IsPsychoV,
     },
     new renodx::utils::settings::Setting{
@@ -309,15 +304,51 @@ renodx::utils::settings::Settings settings = {
         .is_visible = &IsPsychoV,
     },
     new renodx::utils::settings::Setting{
-        .key = "PsychoVPurity",
-        .binding = &shader_injection.psychov_purity,
-        .default_value = 50.f,
-        .label = "Color Purity",
+        .key = "PsychoVConeBleach",
+        .binding = &shader_injection.psychov_cone_bleach,
+        .default_value = 100.f,
+        .label = "Cone Bleaching",
         .section = "Color Grading",
-        .tooltip = "Adjusts color relative to the adaptation white before the cone response. 50 preserves incoming purity.",
+        .tooltip = "Blends in the individual cone responses to change how bright colors lose saturation. 0 keeps the standard response.",
         .max = 100.f,
-        .parse = [](float value) { return value * 0.02f; },
+        .format = "%.0f%%",
+        .parse = [](float value) { return value * 0.01f; },
         .is_visible = &IsPsychoV,
+    },
+    new renodx::utils::settings::Setting{
+        .key = "PsychoVHueClipStrength",
+        .binding = &shader_injection.psychov_hue_clip_strength,
+        .default_value = 35.f,
+        .label = "Hue Clip Strength",
+        .section = "Color Grading",
+        .tooltip = "Emulates the hue shift of clipped highlights while retaining brightness. 0 disables the effect.",
+        .max = 100.f,
+        .format = "%.0f%%",
+        .parse = [](float value) { return value * 0.01f; },
+        .is_visible = &IsPsychoV,
+    },
+    new renodx::utils::settings::Setting{
+        .key = "PsychoVHueClipGamut",
+        .binding = &shader_injection.psychov_hue_clip_gamut,
+        .value_type = renodx::utils::settings::SettingValueType::INTEGER,
+        .default_value = 0.f,
+        .label = "Hue Clip Gamut",
+        .section = "Color Grading",
+        .tooltip = "Sets the color space for the simulated clipping. The HDR gamut target stays independent.",
+        .labels = {"AP1", "BT.709", "BT.2020"},
+        .is_visible = &ShowHueClipSettings,
+    },
+    new renodx::utils::settings::Setting{
+        .key = "PsychoVHueClipPoint",
+        .binding = &shader_injection.psychov_hue_clip_point,
+        .default_value = 1.f,
+        .label = "Hue Clip Point",
+        .section = "Color Grading",
+        .tooltip = "Sets the simulated clipping level relative to game white. Lower values shift hues earlier.",
+        .min = 0.01f,
+        .max = 10.f,
+        .format = "%.2f",
+        .is_visible = &ShowHueClipSettings,
     },
     new renodx::utils::settings::Setting{
         .key = "ColorGradeHighlightSaturation",
@@ -325,9 +356,13 @@ renodx::utils::settings::Settings settings = {
         .default_value = 50.f,
         .label = "Highlight Saturation",
         .section = "Color Grading",
-        .tooltip = "Adds or removes highlight color.",
+        .tooltip = "Adjusts color above middle gray after tone mapping. 50 is neutral. Brightness stays fixed.",
         .max = 100.f,
-        .parse = [](float value) { return value * 0.02f; },
+        .parse = [](float value) {
+          // Fine steps near 50, with up to two-thirds more or less chroma at the ends.
+          const float offset = (value - 50.f) * 0.02f;
+          return 1.f + offset * (1.f / 6.f + 0.5f * offset * offset);
+        },
         .is_visible = &IsPsychoV,
     },
     new renodx::utils::settings::Setting{
@@ -347,8 +382,9 @@ renodx::utils::settings::Settings settings = {
         .default_value = 0.f,
         .label = "Flare",
         .section = "Color Grading",
-        .tooltip = "Compensates for flare and glare in the scene. Set to 0 to disable.",
+        .tooltip = "Darkens near-black tones while preserving the adaptation anchor. Set to 0 to disable.",
         .max = 100.f,
+        // PsychoV takes flare as a fraction of game white.
         .parse = [](float value) { return 0.1f * std::pow(value * 0.01f, 10.f); },
         .is_visible = &IsPsychoV,
     },
@@ -593,6 +629,10 @@ extern "C" __declspec(dllexport) bool __cdecl RenodxEzioReadOutputParameters(ac2
   // Older output encoders read these slots directly. Give them the same
   // effective limits as the proxy even when the selected peak is below white.
   auto output = shader_injection;
+  // The scene reuses c50.xw. Keep the legacy output mode and decoding
+  // fields at their original values in the exported presentation data.
+  output.psychov_cone_bleach = 1.f;
+  output.psychov_hue_clip_point = 1.f;
   if (output.tone_map_type == 0.f) output.peak_white_nits = 203.f;
   output.paper_white_nits = std::min(output.paper_white_nits, output.peak_white_nits);
   std::memcpy(parameters->injection, &output, sizeof(output));

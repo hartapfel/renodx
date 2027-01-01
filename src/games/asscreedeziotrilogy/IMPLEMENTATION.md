@@ -76,19 +76,23 @@ native `COLOR`/`TEXCOORD` declarations and alpha calculations remain intact.
 
 ## Ported behavior
 
-- **Scene** uses the same shared `tonemap/psychov/test35.hlsl` observer as
-  Ghost of Tsushima. The scene shader compresses only the LUT lookup using
-  an anchored C-infinity max-channel shoulder. It restores linear headroom
-  and the grade's signed chroma direction before tone mapping. Nonnegative
-  input requires just one LUT sample. There are no per-pixel gray calibration
-  probes. Both anchors are direct linear values, defaulting to 0.18.
-- **Grading** applies flare and perceptual saturation before PsychoV. Split
-  contrast works in cone space. Highlights and Shadows adjust exposure on
-  opposite sides of the adaptation anchor. Color Filter mixes the graded and
-  pre-LUT colors at equal luminance inside the selected target. Full filter
-  and zero purity skip the second observer.
-- **Display fit** uses the physical peak divided by game white, with white
-  capped at peak. Exact and Smooth fit target BT.709, Display P3 or BT.2020.
+- **Scene** runs [PsychoV-39](./psychov39.hlsli) in the native DX9 scene
+  shader before HUD composition. It uses the same D65 Display P3 extension
+  as Ghost of Tsushima. The max-channel C-infinity shoulder only bounds LUT
+  coordinates. The shader restores linear headroom and signed chroma before
+  applying the observer. Nonnegative inputs require a single trilinear lookup.
+- **Grading** applies saturation and blowout before the observer. Highlights
+  and Shadows adjust exposure on opposite sides of the input anchor. PsychoV
+  applies scene hue bending, flare and cone response, then the three contrast
+  controls around the output anchor. Cone Bleaching blends the individual
+  cone responses before Log 1-Step fits the color to the display gamut.
+- **Color Filter** blends the graded and pre-LUT colors at equal luminance.
+  Full filter and zero saturation skip the second observer. Highlight
+  Saturation then fades in from mapped gray to peak. The two adjustments
+  share a chroma limit in the chosen gamut. SM3 uses a finite fallback
+  for zero chroma components to avoid reinterpreting IEEE bit patterns.
+- **Display fit** uses peak divided by game white, with white capped at peak.
+  Gamut targets are BT.709, Display P3 and BT.2020.
   The scene and covered HUD colors compensate for the same final shoulder,
   preserving the observer response through FP16 composition. The proxy
   reapplies that shoulder to include late game draws before encoding HDR10.
@@ -125,23 +129,44 @@ native `COLOR`/`TEXCOORD` declarations and alpha calculations remain intact.
   before `SwapChainPass`, which still owns HDR10 output encoding.
   Preset Off keeps FP16 resources, bloom protection and HDR10 transport.
 
-The shared observer uses negative infinity for zero channel pressure during
-Smooth fit. SM3 converts the bit pattern to a large positive integer. A
-locally scoped finite log sentinel gives zero pressure after exponentiation.
-Exact fit selects mode 2 regardless of the power. Smooth uses mode 3 and
-power 4. Keeping that power constant avoids an illegal SM3 infinity literal.
-
-The 112-byte buffer keeps the output fields at their original offsets. The
-new controls reuse the old gamma, hue, gamut strength and padding slots.
-SM3 uses `c50`–`c56` and the DX11 proxy uses `b13`. The nine selected original
-shaders do not access those injected registers.
+The injection buffer remains 112 bytes at DX9 `c50`–`c56` and DX11 `b13`.
+The nine native shaders do not use these registers. The scene uses `c50.xw`
+for Cone Bleaching and Hue Clip Point, `c54.z` for Hue Clip Strength and
+`c56.w` for Hue Clip Gamut. The exported output bridge still reports the
+legacy output mode and decoding values in `c50.xw`. Its marker stays at 30.
 
 The BC sub-block texture padding, deferred borderless resize, native backbuffer
 copy redirection and presentation-state restoration remain enabled. The video
 replacement is described in the Video AutoHDR section. The earlier shared cache/alignment fixes remain prerequisites
 for compatible DevKit and addon builds; this shader port changes no shared utility.
 
-## PsychoV-35 verification
+## PsychoV-39 verification
+
+The x86 Release build contains all eleven shaders. Only the scene shader
+changed from the previous local PsychoV-35 build. Its FXC listing uses
+1,545 instruction slots, down from 1,729. No local constants overlap `c50`–`c56`.
+
+An offline DXC/Vulkan replay used two native AC2 street captures, each with
+its own 16³ LUT. The SDR reference was gamma 2.2 with white at 203 nits.
+At a 1,015-nit peak, median pixel luminance differences in the 12–100 nit
+range were −0.05% in shade and +0.76% in sunlight. Both versions run about
+6% brighter than SDR in the 100–180 nit range. The calibration retained
+Highlights 55, Shadows 48, compression 5.00 and both anchors at 0.18.
+
+A separate 3840×2160 AC2 gameplay replay included FP16 rounding and the HDR10
+proxy. All pixels were finite. Median luminance was 56.67 nits against 56.66
+with PsychoV-35, and the brightest pixel reached 1,012 nits. All 101 Highlight
+Saturation positions left the samples below the background anchor unchanged.
+
+The offline sweep also exercised 355 settings combinations across all
+three gamut targets. Every channel stayed finite and within the chosen
+peak after HDR10 conversion. On Proton, AC2 loaded the x86 Release addon
+and DevKit. The 4K DX9 scene draw used an FP16 source and target with a
+16³ BGRA8 LUT. DevKit reported HDR10 output and a gameplay readback with
+8,294,400 finite pixels. Brotherhood and Revelations share this binary.
+Their PsychoV-39 paths still need live verification.
+
+## Previous PsychoV-35 verification
 
 The x86 Release build embeds nine SM3 and two SM5 shaders. FXC reports
 1,729 instruction slots for the scene shader. Its bytecode uses the seven

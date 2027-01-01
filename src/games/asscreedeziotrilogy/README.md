@@ -24,20 +24,22 @@ tested, but increased 4K handoff time and was reverted.
 
 ## Implemented
 
-- **Tone Mapping** offers Vanilla and PsychoV-35. The HDR controls cover
-  detected peak brightness (48–10,000 nits), independent game and UI white
-  (48–500 nits), adaptation and background anchors, tone slope, highlight
-  compression, gamut fit and target.
-- **PsychoV-35** defaults to 0.18 for both anchors, Tone Slope 50,
-  Highlight Compression 5.00, Exact fit and Display P3. Smooth fit, BT.709
-  and BT.2020 are also available. The native 16³ LUT is sampled in sRGB.
-  A reversible shoulder preserves HDR headroom, and signed inputs retain
-  the grade's chroma direction.
-- **Color Grading** appears with PsychoV-35. The defaults are 55 for
-  Highlights and 48 for Shadows. Exposure starts at 1, Flare and Blowout
-  at 0, and Color Filter at 100% to retain the game's grade. The other controls
-  start at 50, including separate highlight and shadow contrast,
-  saturation, highlight saturation and color purity.
+- **Tone Mapping** offers Vanilla and PsychoV-39. In PsychoV, set peak
+  brightness automatically or manually (48–10,000 nits) and adjust game and
+  UI white independently (48–500 nits).
+- **PsychoV-39** keeps both anchors at 0.18, Tone Slope at 50 and Highlight
+  Compression at 5.00. Log 1-Step fits colors to Display P3 by default.
+  BT.709 and BT.2020 are also available. The 16³ sRGB LUT retains the
+  game's grade while a reversible shoulder preserves HDR headroom.
+- **Color Grading** appears with PsychoV-39. Highlights and Shadows start
+  at 55 and 48. Highlight, Shadow and Midtone Contrast are neutral at 50.
+  Exposure starts at 1, Flare and Blowout at 0, and Color Filter at 100%.
+  Saturation and Highlight Saturation start at 50. Highlight Saturation
+  adjusts color above mapped gray while preserving brightness.
+- **Cone Bleaching** defaults to 100% and **Hue Clip Strength** to 35%.
+  The latter reveals Hue Clip Gamut (AP1) and Hue Clip Point (1.00).
+  These simulate highlight hue shifts independently of the HDR target.
+  PsychoV-39 ignores saved Gamut Fit and Color Purity values.
 - **Reset All** restores the active preset's defaults and the detected peak
   when available. Existing presets keep their saved values until reset.
 - **Brotherhood → White Gradient Intensity** defaults to the original strength
@@ -50,7 +52,7 @@ tested, but increased 4K handoff time and was reverted.
   All nine original shaders were checked for conflicts with those registers.
   The bridge marker stays at 30 for existing encoders. Vanilla uses sRGB
   and PsychoV uses gamma 2.2 during composition.
-- Nine native pixel-shader replacements: the HDR LUT bridge/PsychoV-35, bloom
+- Nine native pixel-shader replacements: the HDR LUT bridge/PsychoV-39, bloom
   protection before downsampling, Eagle Vision composition, four HUD variants,
   Brotherhood's post-LUT white-gradient overlay, and shared video playback.
   Native DX9 blend-state checks preserve masks, multiplication, premultiplication
@@ -279,6 +281,10 @@ Microsoft documents the top-level block-alignment requirement in
 
 ## Remaining runtime checks
 
+- Compare Vanilla and PsychoV-39 in gameplay. Check bright façades against
+  shaded streets, then verify that changing Highlight Saturation around 50
+  leaves shadows and HUD colors stable. Set Hue Clip Strength to 0 and
+  confirm its gamut and point controls disappear. Reset on a spare preset.
 - Play prerendered videos in each game, compare Video AutoHDR Off/BT2446A, and
   check fades, subtitles, letterboxing, return to gameplay, Vanilla and Preset Off.
 - Recheck RTSS/NVIDIA caps and VSync across graphics resets, alt-tab and longer

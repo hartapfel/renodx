@@ -5,10 +5,10 @@
 // the presentation offsets in c50-c56. It is independent of the tone mapper.
 #define EZIO_INJECTION_VERSION 30.f
 struct ShaderInjectData {
-  float output_mode;
+  float psychov_cone_bleach;
   float paper_white_nits;
   float peak_white_nits;
-  float swap_chain_decoding;
+  float psychov_hue_clip_point;
   float tone_map_type;
   float tone_map_exposure;
   float highlight_contrast;
@@ -23,7 +23,7 @@ struct ShaderInjectData {
   float psychov_tone_slope;
   float psychov_adaptation_anchor;
   float psychov_background_anchor;
-  float psychov_purity;
+  float psychov_hue_clip_strength;
   float psychov_gamut_target;
   float psychov_compression;
   float graphics_white_nits;
@@ -32,7 +32,7 @@ struct ShaderInjectData {
   float injection_version;
   float white_gradient_intensity;
   float video_auto_hdr;
-  float psychov_fit_mode;
+  float psychov_hue_clip_gamut;
 };
 
 #ifdef __cplusplus
@@ -69,10 +69,12 @@ cbuffer shader_injection : register(b13) {
 #define RENODX_PSYCHOV_CONE_RESPONSE_EXPONENT shader_injection[3].w
 #define RENODX_PSYCHOV_ADAPTATION_ANCHOR      shader_injection[4].x
 #define RENODX_PSYCHOV_BACKGROUND_ANCHOR      shader_injection[4].y
-#define RENODX_PSYCHOV_PURITY                 shader_injection[4].z
+#define RENODX_PSYCHOV_CONE_BLEACH            shader_injection[0].x
+#define RENODX_PSYCHOV_HUE_CLIP_STRENGTH      shader_injection[4].z
+#define RENODX_PSYCHOV_HUE_CLIP_GAMUT         shader_injection[6].w
+#define RENODX_PSYCHOV_HUE_CLIP_POINT         shader_injection[0].w
 #define RENODX_PSYCHOV_GAMUT_TARGET           shader_injection[4].w
 #define RENODX_PSYCHOV_COMPRESSION            shader_injection[5].x
-#define RENODX_PSYCHOV_FIT_MODE               shader_injection[6].w
 
 #define CUSTOM_COLOR_FILTER                   shader_injection[5].z
 #define CUSTOM_SOURCE_ALPHA_BLEND             shader_injection[5].w
@@ -98,10 +100,12 @@ cbuffer shader_injection : register(b13) {
 #define RENODX_PSYCHOV_CONE_RESPONSE_EXPONENT shader_injection.psychov_tone_slope
 #define RENODX_PSYCHOV_ADAPTATION_ANCHOR      shader_injection.psychov_adaptation_anchor
 #define RENODX_PSYCHOV_BACKGROUND_ANCHOR      shader_injection.psychov_background_anchor
-#define RENODX_PSYCHOV_PURITY                 shader_injection.psychov_purity
+#define RENODX_PSYCHOV_CONE_BLEACH            shader_injection.psychov_cone_bleach
+#define RENODX_PSYCHOV_HUE_CLIP_STRENGTH      shader_injection.psychov_hue_clip_strength
+#define RENODX_PSYCHOV_HUE_CLIP_GAMUT         shader_injection.psychov_hue_clip_gamut
+#define RENODX_PSYCHOV_HUE_CLIP_POINT         shader_injection.psychov_hue_clip_point
 #define RENODX_PSYCHOV_GAMUT_TARGET           shader_injection.psychov_gamut_target
 #define RENODX_PSYCHOV_COMPRESSION            shader_injection.psychov_compression
-#define RENODX_PSYCHOV_FIT_MODE               shader_injection.psychov_fit_mode
 
 #define CUSTOM_COLOR_FILTER                   shader_injection.color_filter
 #define CUSTOM_SOURCE_ALPHA_BLEND             shader_injection.source_alpha_blend
