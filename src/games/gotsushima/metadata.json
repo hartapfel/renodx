@@ -2,7 +2,7 @@
   "$schema": "https://cdn.jsdelivr.net/gh/clshortfuse/renodx/renodx-metadata-schema.json",
   "id": "gotsushima",
   "title": "Ghost of Tsushima DIRECTOR'S CUT",
-  "summary": "Calibrate peak, scene and UI brightness with Vanilla HDR or use PsychoV-35 for custom tone mapping, color grading and scene effects.",
+  "summary": "Calibrate peak, scene and UI brightness with Vanilla HDR or use PsychoV-39 for custom tone mapping, color grading and scene effects.",
   "status": "experimental",
   "deploy": {
     "steam_appid": 2215430,

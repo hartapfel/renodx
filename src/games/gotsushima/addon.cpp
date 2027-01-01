@@ -33,7 +33,13 @@ using lens::hdr_output;
 
 bool HasHDRControls() { return shader_injection.tone_map_type != 0.f; }
 
-bool IsPsychoV35() { return shader_injection.tone_map_type == 2.f; }
+bool IsPsychoV() { return shader_injection.tone_map_type == 2.f; }
+
+bool ShowHueClipSettings() { return IsPsychoV() && shader_injection.psychov_hue_clip_strength > 0.f; }
+
+// PsychoV combines the two contrast factors multiplicatively. Keep each
+// factor in [0.5, 2] so the response remains positive at both slider limits.
+float ParseContrast(float value) { return std::exp2((value - 50.f) * 0.02f) - 1.f; }
 
 bool ReplaceHDR(reshade::api::command_list*) { return hdr_output.load() && HasHDRControls(); }
 
@@ -66,9 +72,9 @@ renodx::utils::settings::Settings settings = {
         .default_value = 2.f,
         .label = "Tone Mapper",
         .section = "Tone Mapping",
-        .tooltip = "Vanilla keeps the game's HDR curve and color grading. PsychoV-35 replaces the curve and enables RenoDX color grading. Both use RenoDX brightness controls.",
+        .tooltip = "Vanilla keeps the game's HDR curve and color grading. PsychoV-39 replaces the curve and enables RenoDX color grading. Both use RenoDX brightness controls.",
         // Keep the saved mapper IDs. Only Preset Off writes zero.
-        .labels = {"Off", "Vanilla", "PsychoV-35"},
+        .labels = {"Off", "Vanilla", "PsychoV-39"},
         .min = 1.f,
     },
     new renodx::utils::settings::Setting{
@@ -115,7 +121,7 @@ renodx::utils::settings::Settings settings = {
         .min = 0.01f,
         .max = 0.5f,
         .format = "%.3f",
-        .is_visible = &IsPsychoV35,
+        .is_visible = &IsPsychoV,
     },
     new renodx::utils::settings::Setting{
         .key = "PsychoVBackgroundAnchor",
@@ -127,7 +133,7 @@ renodx::utils::settings::Settings settings = {
         .min = 0.01f,
         .max = 0.5f,
         .format = "%.4f",
-        .is_visible = &IsPsychoV35,
+        .is_visible = &IsPsychoV,
     },
     new renodx::utils::settings::Setting{
         .key = "ColorGradeConeContrast",
@@ -139,7 +145,7 @@ renodx::utils::settings::Settings settings = {
         .min = 10.f,
         .max = 100.f,
         .parse = [](float value) { return value * 0.02f; },
-        .is_visible = &IsPsychoV35,
+        .is_visible = &IsPsychoV,
     },
     new renodx::utils::settings::Setting{
         .key = "PsychoVHighlightCompression",
@@ -150,19 +156,9 @@ renodx::utils::settings::Settings settings = {
         .tooltip = "Controls how the cone response approaches peak brightness. Use 0 for automatic compression.",
         .max = 5.f,
         .format = "%.2f",
-        .is_visible = &IsPsychoV35,
-    },
-    new renodx::utils::settings::Setting{
-        .key = "PsychoVGamutFit",
-        .binding = &shader_injection.psychov_fit_mode,
-        .value_type = renodx::utils::settings::SettingValueType::INTEGER,
-        .default_value = 0.f,
-        .label = "Gamut Fit",
-        .section = "Tone Mapping",
-        .tooltip = "Exact preserves colors inside the target. Smooth rolls saturated colors toward its boundary.",
-        .labels = {"Exact", "Smooth"},
-        .parse = [](float value) { return value == 0.f ? 2.f : 3.f; },
-        .is_visible = &IsPsychoV35,
+        // Values below one slider step can round the anchor power to 1.
+        .parse = [](float value) { return value == 0.f ? 0.f : std::max(value, 0.01f); },
+        .is_visible = &IsPsychoV,
     },
     new renodx::utils::settings::Setting{
         .key = "PsychoVGamutCompressionMode",
@@ -171,10 +167,10 @@ renodx::utils::settings::Settings settings = {
         .default_value = 2.f,
         .label = "HDR Gamut Target",
         .section = "Tone Mapping",
-        .tooltip = "Sets the D65 color gamut used by the PsychoV fit. HDR10 output uses the BT.2020 container.",
+        .tooltip = "Sets the target for the PsychoV Log 1-Step gamut fit. HDR10 output uses the BT.2020 container.",
         .labels = {"BT.709", "BT.2020", "Display P3"},
         .parse = [](float value) { return value == 2.f ? 3.f : value; },
-        .is_visible = &IsPsychoV35,
+        .is_visible = &IsPsychoV,
     },
     new renodx::utils::settings::Setting{
         .key = "ColorGradeExposure",
@@ -184,7 +180,7 @@ renodx::utils::settings::Settings settings = {
         .section = "Color Grading",
         .max = 2.f,
         .format = "%.2f",
-        .is_visible = &IsPsychoV35,
+        .is_visible = &IsPsychoV,
     },
     new renodx::utils::settings::Setting{
         .key = "ColorGradeHighlights",
@@ -192,9 +188,10 @@ renodx::utils::settings::Settings settings = {
         .default_value = 50.f,
         .label = "Highlights",
         .section = "Color Grading",
+        .tooltip = "Adjusts scene exposure above the adaptation anchor before tone mapping. 50 is neutral.",
         .max = 100.f,
         .parse = [](float value) { return value * 0.02f; },
-        .is_visible = &IsPsychoV35,
+        .is_visible = &IsPsychoV,
     },
     new renodx::utils::settings::Setting{
         .key = "ColorGradeHighlightContrast",
@@ -202,10 +199,10 @@ renodx::utils::settings::Settings settings = {
         .default_value = 50.f,
         .label = "Highlight Contrast",
         .section = "Color Grading",
-        .tooltip = "Adjusts contrast above the adaptation anchor. 50 preserves the original response.",
+        .tooltip = "Higher values brighten tones above the gray anchor while keeping the peak fixed. 50 is neutral.",
         .max = 100.f,
-        .parse = [](float value) { return value * 0.02f; },
-        .is_visible = &IsPsychoV35,
+        .parse = &ParseContrast,
+        .is_visible = &IsPsychoV,
     },
     new renodx::utils::settings::Setting{
         .key = "ColorGradeShadows",
@@ -213,9 +210,10 @@ renodx::utils::settings::Settings settings = {
         .default_value = 50.f,
         .label = "Shadows",
         .section = "Color Grading",
+        .tooltip = "Adjusts scene exposure below the adaptation anchor before tone mapping. 50 is neutral.",
         .max = 100.f,
         .parse = [](float value) { return value * 0.02f; },
-        .is_visible = &IsPsychoV35,
+        .is_visible = &IsPsychoV,
     },
     new renodx::utils::settings::Setting{
         .key = "ColorGradeShadowContrast",
@@ -223,20 +221,21 @@ renodx::utils::settings::Settings settings = {
         .default_value = 50.f,
         .label = "Shadow Contrast",
         .section = "Color Grading",
-        .tooltip = "Adjusts contrast below the adaptation anchor. 50 preserves the original response.",
+        .tooltip = "Higher values deepen shadows below the gray anchor while keeping black fixed. 50 is neutral.",
         .max = 100.f,
-        .parse = [](float value) { return value * 0.02f; },
-        .is_visible = &IsPsychoV35,
+        .parse = &ParseContrast,
+        .is_visible = &IsPsychoV,
     },
     new renodx::utils::settings::Setting{
         .key = "ColorGradeContrast",
         .binding = &shader_injection.contrast,
         .default_value = 50.f,
-        .label = "Contrast",
+        .label = "Midtone Contrast",
         .section = "Color Grading",
+        .tooltip = "Adjusts both sides of the gray anchor together. 50 is neutral.",
         .max = 100.f,
-        .parse = [](float value) { return value * 0.02f; },
-        .is_visible = &IsPsychoV35,
+        .parse = &ParseContrast,
+        .is_visible = &IsPsychoV,
     },
     new renodx::utils::settings::Setting{
         .key = "ColorGradeSaturation",
@@ -246,18 +245,54 @@ renodx::utils::settings::Settings settings = {
         .section = "Color Grading",
         .max = 100.f,
         .parse = [](float value) { return value * 0.02f; },
-        .is_visible = &IsPsychoV35,
+        .is_visible = &IsPsychoV,
     },
     new renodx::utils::settings::Setting{
-        .key = "PsychoVPurity",
-        .binding = &shader_injection.psychov_purity,
-        .default_value = 50.f,
-        .label = "Color Purity",
+        .key = "PsychoVConeBleach",
+        .binding = &shader_injection.psychov_cone_bleach,
+        .default_value = 100.f,
+        .label = "Cone Bleaching",
         .section = "Color Grading",
-        .tooltip = "Adjusts color relative to the adaptation white before the cone response. 50 preserves incoming purity.",
+        .tooltip = "Blends in the individual cone responses to change how bright colors lose saturation. 0 keeps the standard response.",
         .max = 100.f,
-        .parse = [](float value) { return value * 0.02f; },
-        .is_visible = &IsPsychoV35,
+        .format = "%.0f%%",
+        .parse = [](float value) { return value * 0.01f; },
+        .is_visible = &IsPsychoV,
+    },
+    new renodx::utils::settings::Setting{
+        .key = "PsychoVHueClipStrength",
+        .binding = &shader_injection.psychov_hue_clip_strength,
+        .default_value = 35.f,
+        .label = "Hue Clip Strength",
+        .section = "Color Grading",
+        .tooltip = "Emulates the hue shift of clipped highlights while retaining brightness. 0 disables the effect.",
+        .max = 100.f,
+        .format = "%.0f%%",
+        .parse = [](float value) { return value * 0.01f; },
+        .is_visible = &IsPsychoV,
+    },
+    new renodx::utils::settings::Setting{
+        .key = "PsychoVHueClipGamut",
+        .binding = &shader_injection.psychov_hue_clip_gamut,
+        .value_type = renodx::utils::settings::SettingValueType::INTEGER,
+        .default_value = 0.f,
+        .label = "Hue Clip Gamut",
+        .section = "Color Grading",
+        .tooltip = "Sets the color space for the simulated clipping. The HDR gamut target stays independent.",
+        .labels = {"AP1", "BT.709", "BT.2020"},
+        .is_visible = &ShowHueClipSettings,
+    },
+    new renodx::utils::settings::Setting{
+        .key = "PsychoVHueClipPoint",
+        .binding = &shader_injection.psychov_hue_clip_point,
+        .default_value = 1.f,
+        .label = "Hue Clip Point",
+        .section = "Color Grading",
+        .tooltip = "Sets the simulated clipping level relative to game white. Lower values shift hues earlier.",
+        .min = 0.01f,
+        .max = 10.f,
+        .format = "%.2f",
+        .is_visible = &ShowHueClipSettings,
     },
     new renodx::utils::settings::Setting{
         .key = "ColorGradeHighlightSaturation",
@@ -265,10 +300,14 @@ renodx::utils::settings::Settings settings = {
         .default_value = 50.f,
         .label = "Highlight Saturation",
         .section = "Color Grading",
-        .tooltip = "Adds or removes highlight color.",
+        .tooltip = "Adjusts color above middle gray after tone mapping. 50 is neutral. Brightness stays fixed.",
         .max = 100.f,
-        .parse = [](float value) { return value * 0.02f; },
-        .is_visible = &IsPsychoV35,
+        .parse = [](float value) {
+          // Fine steps near 50, with up to two-thirds more or less chroma at the ends.
+          const float offset = (value - 50.f) * 0.02f;
+          return 1.f + offset * (1.f / 6.f + 0.5f * offset * offset);
+        },
+        .is_visible = &IsPsychoV,
     },
     new renodx::utils::settings::Setting{
         .key = "ColorGradeBlowout",
@@ -279,19 +318,19 @@ renodx::utils::settings::Settings settings = {
         .tooltip = "Controls highlight desaturation due to overexposure.",
         .max = 100.f,
         .parse = [](float value) { return value * 0.01f; },
-        .is_visible = &IsPsychoV35,
+        .is_visible = &IsPsychoV,
     },
     new renodx::utils::settings::Setting{
         .key = "ColorGradeFlare",
         .binding = &shader_injection.flare,
-        .default_value = 72.f,
+        .default_value = 69.f,
         .label = "Flare",
         .section = "Color Grading",
-        .tooltip = "Compensates for flare and glare in the scene. Set to 0 to disable.",
+        .tooltip = "Darkens near-black tones while preserving the adaptation anchor. Set to 0 to disable.",
         .max = 100.f,
-        // The grading shader takes the shaped coefficient used by Ghost's original RenoDX mod.
+        // PsychoV takes flare as a fraction of game white.
         .parse = [](float value) { return 0.1f * std::pow(value * 0.01f, 10.f); },
-        .is_visible = &IsPsychoV35,
+        .is_visible = &IsPsychoV,
     },
     new renodx::utils::settings::Setting{
         .key = "ColorGradeFilter",
@@ -303,7 +342,7 @@ renodx::utils::settings::Settings settings = {
         .max = 100.f,
         .format = "%.0f%%",
         .parse = [](float value) { return value * 0.01f; },
-        .is_visible = &IsPsychoV35,
+        .is_visible = &IsPsychoV,
     },
     new renodx::utils::settings::Setting{
         .key = "FxBloomIntensity",
@@ -315,7 +354,7 @@ renodx::utils::settings::Settings settings = {
         .max = 200.f,
         .format = "%.0f%%",
         .parse = [](float value) { return value * 0.01f; },
-        .is_visible = &IsPsychoV35,
+        .is_visible = &IsPsychoV,
     },
     new renodx::utils::settings::Setting{
         .key = "FxSharpening",
@@ -326,7 +365,7 @@ renodx::utils::settings::Settings settings = {
         .tooltip = "Sharpens the reconstructed HDR scene before the HUD. 0 keeps the game's sharpening path.",
         .max = 100.f,
         .parse = [](float value) { return value * 0.01f; },
-        .is_visible = &IsPsychoV35,
+        .is_visible = &IsPsychoV,
     },
     new renodx::utils::settings::Setting{
         .key = "FxChromaticAberrationIntensity",
@@ -337,7 +376,7 @@ renodx::utils::settings::Settings settings = {
         .tooltip = "Adds color fringing toward the edges of the scene. 0 disables it.",
         .max = 100.f,
         .parse = [](float value) { return value * 0.05f; },
-        .is_visible = &IsPsychoV35,
+        .is_visible = &IsPsychoV,
     },
     new renodx::utils::settings::Setting{
         .key = "FxFilmGrain",
@@ -348,7 +387,7 @@ renodx::utils::settings::Settings settings = {
         .tooltip = "Adds animated film grain after sharpening and chromatic aberration. 0 disables the added grain.",
         .max = 100.f,
         .parse = [](float value) { return value * 0.01f; },
-        .is_visible = &IsPsychoV35,
+        .is_visible = &IsPsychoV,
     },
     new renodx::utils::settings::Setting{
         .value_type = renodx::utils::settings::SettingValueType::BUTTON,
@@ -360,7 +399,7 @@ renodx::utils::settings::Settings settings = {
     },
     new renodx::utils::settings::Setting{
         .value_type = renodx::utils::settings::SettingValueType::TEXT,
-        .label = "Enable HDR in the game's Display settings. Choose Vanilla for the original HDR curve or PsychoV-35 for custom tone mapping and color grading.",
+        .label = "Enable HDR in the game's Display settings. Choose Vanilla for the original HDR curve or PsychoV-39 for custom tone mapping and color grading.",
         .section = "Instructions",
     },
     new renodx::utils::settings::Setting{
@@ -517,7 +556,7 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID) {
           break;
         case 0xB71F148A:
           shader.on_replace = [](reshade::api::command_list*) {
-            return hdr_output.load() && IsPsychoV35() && shader_injection.bloom_strength != 1.f;
+            return hdr_output.load() && IsPsychoV() && shader_injection.bloom_strength != 1.f;
           };
           break;
         case 0xC8192EEF:  // FSR 3 RCAS

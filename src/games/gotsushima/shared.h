@@ -17,9 +17,9 @@ struct ShaderInjectData {
   float psychov_adaptation_anchor;
   float psychov_background_anchor;
   float psychov_tone_slope;
-  float psychov_purity;
+  float psychov_cone_bleach;
   float psychov_compression;
-  float psychov_fit_mode;
+  float psychov_hue_clip_strength;
   float psychov_gamut_target;
   float highlight_contrast;
   float shadow_contrast;
@@ -31,10 +31,12 @@ struct ShaderInjectData {
   float random_seed;
   // Set per output draw only when the HUD has not consumed the scene.
   float post_effects_output_fallback;
+  float psychov_hue_clip_gamut;
+  float psychov_hue_clip_point;
 };
 
 #ifdef __cplusplus
-static_assert(sizeof(ShaderInjectData) == 28 * sizeof(float));
+static_assert(sizeof(ShaderInjectData) == 30 * sizeof(float));
 #else
 cbuffer shader_injection : register(b13, space50) {
   ShaderInjectData shader_injection : packoffset(c0);
@@ -62,9 +64,11 @@ cbuffer shader_injection : register(b13, space50) {
 #define RENODX_PSYCHOV_ADAPTATION_ANCHOR      shader_injection.psychov_adaptation_anchor
 #define RENODX_PSYCHOV_BACKGROUND_ANCHOR      shader_injection.psychov_background_anchor
 #define RENODX_PSYCHOV_CONE_RESPONSE_EXPONENT shader_injection.psychov_tone_slope
-#define RENODX_PSYCHOV_PURITY                 shader_injection.psychov_purity
+#define RENODX_PSYCHOV_CONE_BLEACH            shader_injection.psychov_cone_bleach
 #define RENODX_PSYCHOV_COMPRESSION            shader_injection.psychov_compression
-#define RENODX_PSYCHOV_FIT_MODE               shader_injection.psychov_fit_mode
+#define RENODX_PSYCHOV_HUE_CLIP_STRENGTH      shader_injection.psychov_hue_clip_strength
+#define RENODX_PSYCHOV_HUE_CLIP_GAMUT         shader_injection.psychov_hue_clip_gamut
+#define RENODX_PSYCHOV_HUE_CLIP_POINT         shader_injection.psychov_hue_clip_point
 #define RENODX_PSYCHOV_GAMUT_TARGET           shader_injection.psychov_gamut_target
 
 #define CUSTOM_BLOOM                        shader_injection.bloom_strength

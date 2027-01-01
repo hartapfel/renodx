@@ -3,20 +3,27 @@
 Enable HDR in the game's Display menu and open the **RenoDX** tab in ReShade. Install only one copy of the addon. Both tone mappers give RenoDX control over Peak Brightness, Game Brightness and UI Brightness.
 
 - **Vanilla** preserves Ghost's native HDR curve and artistic grading. RenoDX hides the Color Grading section and bypasses those adjustments in the shader.
-- **PsychoV-35** is the default. It uses Ghost's lighting, white balance and artistic LUTs with a custom HDR tone curve, adjustable scene grading and optional effects.
+- **PsychoV-39** is the default. It uses Ghost's lighting, white balance and artistic LUTs with a custom HDR tone curve, adjustable scene grading and optional effects.
 
 Presets #1 to #3 save settings independently. **Reset All** restores the defaults for the active preset. Select preset **Off** to return control to the game. SDR output is unchanged.
 
 **Peak Brightness** uses the peak reported by the display, with a 1,000-nit fallback and a manual range of 48 to 10,000 nits. A manual setting of 1,000 nits survives a restart. Reset uses the peak detected when the HDR swapchain was last initialized. **Game Brightness** and **UI Brightness** default to 203 nits and operate independently.
 
-### PsychoV-35 grading and effects
+### PsychoV-39 grading and effects
 
-Vanilla hides and bypasses both Color Grading and Effects. Switching back to PsychoV-35 restores your adjustments.
+Vanilla hides and bypasses both Color Grading and Effects. Switching back to PsychoV-39 restores your adjustments.
 
 | Control | Default | What it changes |
 | --- | --- | --- |
-| Highlight Contrast | 50 | Adjusts contrast above the adaptation anchor. |
-| Shadow Contrast | 50 | Adjusts contrast below the adaptation anchor. |
+| Highlights / Shadows | 50 | Adjust scene exposure above or below the input anchor. |
+| Highlight Contrast | 50 | Raises or lowers highlights after tone mapping, keeping the peak fixed. |
+| Shadow Contrast | 50 | Higher values deepen shadows while keeping black fixed. |
+| Midtone Contrast | 50 | Adjusts both contrast ranges together while preserving middle gray. |
+| Cone Bleaching | 100% | Blends in the response of individual cones to change how bright colors lose saturation. |
+| Hue Clip Strength | 35% | Simulates highlight hue shifts without clipping scene brightness. |
+| Hue Clip Gamut | AP1 | Selects AP1, BT.709 or BT.2020 for the hue simulation only. |
+| Hue Clip Point | 1.00 | Sets the simulated clipping point relative to game white. |
+| Highlight Saturation | 50 | Adjusts color above mapped middle gray. Small steps near 50 provide fine control. |
 | Color Filter | 100% | Keeps the full scene grade at 100%. Lower values reduce the tint while retaining lighting and graded luminance. |
 | Bloom Intensity | 100% | Scales native bloom before blur. 0% removes bloom and 200% doubles it. Lens flares remain separate. |
 | Lilium RCAS Sharpening | 0 | Keeps the game's sharpening at 0. Higher values apply HDR RCAS after reconstruction and bypass the recognized native RCAS passes. |
@@ -29,9 +36,9 @@ Vanilla hides and bypasses both Color Grading and Effects. Switching back to Psy
 
 RenoDX calibrates the finished HDR scene before HUD blending. The peak control fits the upper range to the chosen peak and limits output there. At the native 1,000-nit calibration, the game's display fit can produce about 1,042 nits at the top code. The output limit accounts for this overshoot. HUD draws retain the original composition space. Brightness scaling is applied in linear display light.
 
-### PsychoV-35
+### PsychoV-39
 
-**Display P3 (D65)** is the default gamut target. BT.709 and BT.2020 are also available. The mod uses the [upstream PsychoV-35 function](https://github.com/clshortfuse/renodx/blob/b3ed369424f77005afe8e43825506f4f8ace7cf9/src/shaders/tonemap/psychov/test35.hlsl#L329-L355) with tuning specific to Ghost. The local shader adds the P3 boundary to the upstream target fit. All three targets use the BT.2020 HDR10 container.
+**Display P3 (D65)** is the default gamut target. BT.709 and BT.2020 are also available. [PsychoV-39](./psychov39.hlsli) fits colors directly to the chosen target with Log 1-Step. Ghost adds a P3 target to the supplied shader in both the fit and the return conversion. All three targets use the BT.2020 HDR10 container.
 
 | Setting | Reset value |
 | --- | --- |
@@ -39,18 +46,18 @@ RenoDX calibrates the finished HDR scene before HUD blending. The peak control f
 | Background Anchor | 0.145 |
 | Tone Slope | 63 (cone exponent 1.26) |
 | Highlight Compression | 0.86 (0 selects automatic compression) |
-| Gamut Fit | Exact |
 | HDR Gamut Target | Display P3 |
-| Color Purity | 50 (multiplier 1) |
-| Flare | 72 |
+| Flare | 69 |
 
-Existing presets retain their saved values. The default anchors map a neutral 0.18 **at the mapper input** to 14.5% of game white, or about 29.4 nits at 203 nits. Ghost's exposure, white balance, LUTs and the flare adjustment can change a scene pixel before it reaches that input.
+Existing presets retain their saved values. The former Exact/Smooth selector and Color Purity setting have no equivalents in PsychoV-39. Their saved values are ignored. Hue Clip Gamut and Hue Clip Point appear when Hue Clip Strength is above zero.
+
+At unit exposure, the default anchors map a neutral 0.18 at the mapper input to 14.5% of game white, about 29.4 nits at 203 nits. Ghost's exposure, white balance and LUTs can change a scene pixel before it reaches that input. Flare now acts inside PsychoV and preserves the anchor. The default of 69 closely matches the previous response above 0.1 nit, with a gentler transition to black.
 
 Both scene shaders (`0x313ABA52` and `0x43D9A412`) retain local exposure, the two color matrices and LUT blending. The second shader also respects the per-pixel mask. A [C-infinity shoulder](https://github.com/clshortfuse/renodx/blob/b3ed369424f77005afe8e43825506f4f8ace7cf9/src/games/deathstranding2/tonemap/tonemap.hlsli#L113-L134) based on the largest channel temporarily fits highlights into the lookup range. The shader uses Ghost's square-root texture coordinates, decodes the blended HDR LUT sample as sRGB once and restores the linear scale. For signed input it samples the gamut boundary and a matching neutral to reconstruct the LUT's color direction.
 
-PsychoV receives extended linear BT.709 RGB and computes a separate response for each LMS cone. Flare, saturation, highlight saturation and blowout precede the mapper. The [split contrast curves](https://github.com/clshortfuse/renodx/blob/34cabaeb5ab9ed511a467b60d42b39702ed23bc9/src/games/controlresonant/customtest31.hlsli#L1016-L1036) operate on exposed LMS values around the adaptation anchor. Highlights and Shadows adjust exposure smoothly on either side of the adaptation anchor before the cone response. Both leave the signal unchanged at 50. This keeps black at zero and brighter inputs ordered even at the slider extremes. Overall contrast has a floor of 0.01 because the purity calculation divides by contrast.
+PsychoV receives extended linear BT.709 RGB after global saturation and blowout. Highlights and Shadows adjust exposure on either side of the input anchor. PsychoV-39 computes the response from Stockman cone signals, applies flare once and uses its adapted output anchor for the three contrast controls. The two split controls work on opposite sides of the anchor. Midtone Contrast adjusts both together. At 50 each contrast adjustment is neutral. Optional cone bleaching changes the cone ratios before the gamut fit.
 
-The peak is relative to game white. Below 100% Color Filter, the shader also maps a reference from before Ghost's color matrices and LUTs. It blends both colors at the fully graded luminance and limits chroma to the selected gamut. Full Color Filter and zero Color Purity each skip the extra evaluation. The result goes to BT.2020 for composition. Luma written to Ghost's auxiliary target remains separate from the RGB mapping.
+The peak is relative to game white. Below 100% Color Filter, the shader also maps a reference from before Ghost's color matrices and LUTs. It blends both colors at the fully graded luminance and limits chroma to the selected gamut. Full Color Filter and zero Saturation each skip the extra evaluation. Highlight Saturation adjusts the blended color after PsychoV-39. Its strength increases smoothly from zero at the background anchor to full strength at peak brightness. It preserves luminance and limits extra chroma to the space left in the selected gamut. The result goes to BT.2020 for composition. Luma written to Ghost's auxiliary target remains separate from the RGB mapping.
 
 ### Scene effects
 
@@ -74,8 +81,8 @@ Build the Release target `gotsushima` and install `renodx-gotsushima.addon64` be
 
 1. Check the generated `build/gotsushima.include/embed/shaders.h` for both scene shaders, the display and HUD replacements, bloom, both RCAS copies and the private pass (`0x7C4BC81C`, `0xE4B02509`).
 2. Compare preset Off at Default contrast and neutral brightness with Vanilla at 1,000/203/203 nits. Vary peak, game and UI brightness separately. Check a bright highlight, a shaded area and opaque HUD text.
-3. Set extreme exposure and saturation in PsychoV-35. Switch to Vanilla and verify that Color Grading disappears and the original Vanilla scene returns. Switch back and check that the grading controls retain their values.
+3. Set extreme exposure and saturation in PsychoV-39. Switch to Vanilla and verify that Color Grading disappears and the original Vanilla scene returns. Switch back and check that the grading controls retain their values.
 4. Open Options with equal Peak and UI Brightness in both modes. Compare the dark top bar, painted buttons, text edges and pale background. Check that scene grading leaves opaque menu elements unchanged.
-5. Save a 1,000-nit override and check it after restarting. Switch through the three presets. In a spare preset, use Reset All and verify the PsychoV-35 values above. Compare Display P3, BT.709 and BT.2020 on saturated foliage or fire. Neutral grays should stay at the same brightness across targets.
-6. Vary each split contrast control separately, then return both to 50. Compare Color Filter at 0% and 100% under tinted lighting. Check that the hue changes without a jump in brightness. Compare bloom at 0%, 100% and 200% around a bright light.
+5. Save a 1,000-nit override and check it after restarting. Switch through the three presets. In a spare preset, use Reset All and verify the PsychoV-39 values above. Compare Display P3, BT.709 and BT.2020 on saturated foliage or fire. Neutral grays should stay at the same brightness across targets.
+6. Vary each split contrast control separately, then return both to 50. Check Midtone Contrast in both ranges. Set Hue Clip Strength above zero, vary the gamut and point, then return it to zero and verify the extra controls disappear. Check Cone Bleaching on bright colored highlights. Restore Hue Clip Strength to 35% and Cone Bleaching to 100%. Compare Highlight Saturation at 49, 50 and 51, then 0 and 100. Check that highlights change gradually and shadows remain stable. Compare Color Filter at 0% and 100% under tinted lighting. Check that the hue changes without a jump in brightness. Compare bloom at 0%, 100% and 200% around a bright light.
 7. Test FSR Quality and DLSS Quality with sharpening, fringing and grain enabled. Inspect the edges of the scene and opaque menu text. Return to gameplay and let the HUD fade. The scene effects should continue without affecting the UI. Check the `[Ghost Effects]` entries in `ReShade.log` for both paths.
